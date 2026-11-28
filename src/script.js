@@ -372,7 +372,7 @@ $("#dlgCancel").onclick = function () { dlg.close(); };
 
 /* Password recovery is managed locally by the clinic owner. */
 on(".forgot-link", function () {
-    modal("Sign-in help", [{ l: "Email", t: "email", v: $("#email").value }], "Show instructions", function (v) {
+    modal("Sign-in help", [{ l: "Email", t: "email", v: $("#email").value }], "Show Instructions", function (v) {
         if (!v[0]) return "Enter your email address.";
         $("#email").value = v[0];
         $("#loginStatus").textContent = "No reset email is sent. Ask the clinic owner to reset this local account in Settings.";
@@ -495,11 +495,14 @@ function renderCal() {
                     if (b.date != k || b.h != r) return;
                     var name = currentRole === "assistant" ? "Scheduled appointment" : b.name;
                     var proc = currentRole === "assistant" ? "" : esc(b.proc);
-                    ev += '<div class="event" tabindex="0" aria-label="' + esc(name + ", " + t + ", " + (b.status || "pending")) + '"><b>' + esc(name) + "</b>" + proc + '<span class="badge ' + (b.status == "completed" ? "ok" : b.status == "confirmed" ? "ok" : "warn") + '">' + esc(b.status || "pending") + "</span>";
+                    var status = String(b.status || "pending").toLowerCase();
+                    var statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
+                    var statusClass = status === "pending" ? "status-pending" : status === "confirmed" ? "status-confirmed" : status === "completed" ? "status-completed" : "status-other";
+                    ev += '<div class="event" tabindex="0" aria-label="' + esc(name + ", " + t + ", " + statusLabel) + '"><b>' + esc(name) + "</b>" + proc + '<span class="badge ' + statusClass + '">' + esc(statusLabel) + "</span>";
                     if (currentRole !== "assistant") {
                         ev += '<div class="event-actions">';
-                        if ((b.status || "pending") === "pending") ev += '<button type="button" data-book-action="confirm" data-book-index="' + i + '">Confirm</button>';
-                        if (b.status !== "completed") ev += '<button type="button" data-book-action="reschedule" data-book-index="' + i + '">Reschedule</button><button type="button" data-book-action="complete" data-book-index="' + i + '">Complete</button>';
+                        if (status === "pending") ev += '<button type="button" data-book-action="confirm" data-book-index="' + i + '">Confirm</button>';
+                        if (status !== "completed") ev += '<button type="button" data-book-action="reschedule" data-book-index="' + i + '">Reschedule</button><button type="button" data-book-action="complete" data-book-index="' + i + '">Complete</button>';
                         ev += "</div>";
                     }
                     ev += "</div>";
@@ -547,7 +550,7 @@ function bookModal(preset, editing) {
         { l: "Date", t: "date", v: booking ? booking.date : ymd(new Date()) },
         { l: "Time", opts: hours, v: booking ? hours[booking.h] : hours[0] }
     ];
-    modal(booking ? "Reschedule appointment" : "New booking", fields, booking ? "Save changes" : "Save booking", function (v) {
+    modal(booking ? "Reschedule appointment" : "New booking", fields, booking ? "Save Changes" : "Save Booking", function (v) {
         if (!v[1]) return "Enter the procedure.";
         var d = new Date(v[2] + "T00:00");
         if (isNaN(d)) return "Choose a date.";
@@ -602,7 +605,7 @@ $("#npForm").addEventListener("input", function () {
     if (name && birth) {
         var duplicate = findDuplicate(name, birth);
         if (duplicate) {
-            npMsg('<p class="form-error"><b>Possible duplicate:</b> ' + esc(duplicate.patient.id + " " + duplicate.patient.name) + ' (same birthdate and matching normalized name).</p><a href="#patient" class="action-btn open-btn" data-open="' + duplicate.patient.id + '">Open record</a>');
+            npMsg('<p class="form-error"><b>Possible duplicate:</b> ' + esc(duplicate.patient.id + " " + duplicate.patient.name) + ' (same birthdate and matching normalized name).</p><a href="#patient" class="action-btn open-btn" data-open="' + duplicate.patient.id + '">Open Record</a>');
             $("#npCheck").disabled = true;
             return;
         }
@@ -640,8 +643,8 @@ on("#npCheck", function () {
     if (!normalizeName(n) || !b) return npMsg('<p class="form-error">Enter the full name and birthdate to check for an existing record.</p>');
     if (b > ymd(new Date()) || isNaN(new Date(b + "T00:00"))) return npMsg('<p class="form-error">Enter a valid birthdate that is not in the future.</p>');
     var m = findDuplicate(n, b);
-    if (m) npMsg("<b>Possible existing record</b><p>" + m.patient.id + " " + esc(m.patient.name) + "<br>Born " + (m.patient.birth || "not recorded") + '</p><a href="#patient" class="action-btn open-btn" data-open="' + m.patient.id + '">Open record</a>');
-    else npMsg("<b>No existing record found</b><p>It is safe to create a record for " + esc($("#npName").value.trim()) + '.</p><button type="button" class="action-btn open-btn" data-act="create">Create patient</button>');
+    if (m) npMsg("<b>Possible existing record</b><p>" + m.patient.id + " " + esc(m.patient.name) + "<br>Born " + (m.patient.birth || "not recorded") + '</p><a href="#patient" class="action-btn open-btn" data-open="' + m.patient.id + '">Open Record</a>');
+    else npMsg("<b>No existing record found</b><p>It is safe to create a record for " + esc($("#npName").value.trim()) + '.</p><button type="button" class="action-btn open-btn" data-act="create">Create Patient</button>');
 });
 function createPatient() {
     if (!canMutate()) return;
@@ -683,7 +686,7 @@ function createPatient() {
     }
     renderPatients($("#search").value);
     $("#npForm").reset();
-    npMsg('<b class="ok">Patient added</b><p>' + id + " " + esc(p.name) + ' is now in the list.</p><a href="#patient" class="action-btn open-btn" data-open="' + id + '">Open record</a>');
+    npMsg('<b class="ok">Patient added</b><p>' + id + " " + esc(p.name) + ' is now in the list.</p><a href="#patient" class="action-btn open-btn" data-open="' + id + '">Open Record</a>');
 }
 
 /* ---- patient record tabs ---- */
@@ -742,7 +745,7 @@ function renderTab() {
         h = '<div class="box"><h3>Notes</h3>';
         p.notes.forEach(function (n) { h += "<p><b>" + esc(n.date) + ":</b> " + esc(n.text) + "</p>"; });
         if (!p.notes.length) h += "<p>No notes yet. Add the first one below.</p>";
-        h += '<div class="note-form"><input id="noteIn" type="text" placeholder="Write a note about this patient" aria-label="New note"><button type="button" class="btn gray" data-act="note">Add note</button></div></div>';
+        h += '<div class="note-form"><input id="noteIn" type="text" placeholder="Write a note about this patient" aria-label="New note"><button type="button" class="btn gray" data-act="note">Add Note</button></div></div>';
     }
     $("#tabBody").innerHTML = h;
 }
@@ -761,7 +764,7 @@ function renderBilling() {
     var clinicBalance = patients.reduce(function (total, patient) { return total + bal(patient); }, 0);
     var balances = "<caption class=sr-only>Patient balances</caption><thead><tr><th scope=col>Patient ID</th><th scope=col>Patient</th><th scope=col>Outstanding</th><th scope=col>Ledger</th></tr></thead><tbody>";
     patients.forEach(function (patient) {
-        balances += "<tr><td>" + esc(patient.id) + "</td><td>" + esc(patient.name) + "</td><td>" + peso(bal(patient)) + '</td><td><button type="button" class="action-btn open-btn" data-billing-patient="' + esc(patient.id) + '">View ledger</button></td></tr>';
+        balances += "<tr><td>" + esc(patient.id) + "</td><td>" + esc(patient.name) + "</td><td>" + peso(bal(patient)) + '</td><td><button type="button" class="action-btn open-btn" data-billing-patient="' + esc(patient.id) + '">View Ledger</button></td></tr>';
     });
     if (!patients.length) balances += '<tr><td colspan="4">No patient balances yet.</td></tr>';
     $("#balanceTable").innerHTML = balances + "</tbody>";
@@ -807,7 +810,7 @@ on("#editPatientBtn", function () {
         ]);
         keys = keys.concat(["conditions", "allergies", "meds", "dnote"]);
     }
-    modal("Edit patient", fields, "Save changes", function (v) {
+    modal("Edit patient", fields, "Save Changes", function (v) {
         if (!v[0]) return "Enter the patient's full name.";
         if (v[1] && v[1] > ymd(new Date())) return "Birthdate cannot be in the future.";
         if (v[1] && findDuplicate(v[0], v[1], patient.id)) return "This edit matches another patient. Review the duplicate-record match policy.";
@@ -828,7 +831,7 @@ on("#editPatientBtn", function () {
 });
 on("#addTx", function () {
     if (!cur) { notice("Select or add a patient before adding a treatment."); return; }
-    modal("Add treatment", [{ l: "Date", t: "date", v: ymd(new Date()) }, { l: "Tooth", ph: "e.g. #14" }, { l: "Procedure", ph: "e.g. Filling" }, { l: "Dentist", v: "Dr. [Name]" }, { l: "Cost (₱)", t: "number" }, { l: "Discount (₱)", t: "number", v: "0" }, { l: "Paid now (₱)", t: "number", v: "0" }, { l: "Post-op note", ph: "Optional note for this visit" }], "Add treatment", function (v) {
+    modal("Add treatment", [{ l: "Date", t: "date", v: ymd(new Date()) }, { l: "Tooth", ph: "e.g. #14" }, { l: "Procedure", ph: "e.g. Filling" }, { l: "Dentist", v: "Dr. [Name]" }, { l: "Cost (₱)", t: "number" }, { l: "Discount (₱)", t: "number", v: "0" }, { l: "Paid now (₱)", t: "number", v: "0" }, { l: "Post-op note", ph: "Optional note for this visit" }], "Add Treatment", function (v) {
         var c = parseFloat(v[4]), discount = parseFloat(v[5] || 0), pd = parseFloat(v[6] || 0);
         if (!v[0] || !v[1] || !v[2]) return "Fill in the date, tooth, and procedure.";
         if (!Number.isFinite(c) || !(c > 0)) return "Enter a cost greater than zero.";
@@ -842,7 +845,7 @@ on("#addTx", function () {
 });
 on("#recordPay", function () {
     if (!cur) { notice("Select or add a patient before recording payment."); return; }
-    modal("Record payment", [{ l: "Amount (₱)", t: "number", ph: "Outstanding: " + peso(bal(cur)) }, { l: "Method", opts: ["Cash", "GCash", "Card", "Bank transfer"] }], "Record payment", function (v) {
+    modal("Record payment", [{ l: "Amount (₱)", t: "number", ph: "Outstanding: " + peso(bal(cur)) }, { l: "Method", opts: ["Cash", "GCash", "Card", "Bank transfer"] }], "Record Payment", function (v) {
         var a = parseFloat(v[0]);
         if (!bal(cur)) return "This ledger has no outstanding balance.";
         if (!Number.isFinite(a) || !(a > 0)) return "Enter an amount greater than zero.";
@@ -888,7 +891,7 @@ function renderUsers() {
     var h = "<caption class=sr-only>Clinic users</caption><thead><tr><th scope=col>Name</th><th scope=col>Role</th><th scope=col>Status</th><th scope=col>Account</th></tr></thead><tbody>";
     users.forEach(function (u) {
         var email = u[3] || "";
-        var reset = email ? '<button type="button" class="user-reset" data-user-reset="' + esc(email) + '">Reset password</button>' : "—";
+        var reset = email ? '<button type="button" class="user-reset" data-user-reset="' + esc(email) + '">Reset Password</button>' : "—";
         h += "<tr><td>" + esc(u[0]) + "</td><td>" + esc(u[1]) + '</td><td><span class="badge ' + (u[2] == "Active" ? "ok" : "warn") + '">' + esc(u[2]) + "</span></td><td>" + reset + "</td></tr>";
     });
     $("#usersTable").innerHTML = h + "</tbody>";
@@ -905,7 +908,7 @@ on("#addUser", function () {
         { l: "Role", opts: ["Dentist / Owner", "Business Partner / Secretary", "Dental Assistant"] },
         { l: "Temporary password (10+ characters)", t: "password", minLength: 10, required: true },
         { l: "Status", opts: ["Active", "Inactive"] }
-    ], "Create account", async function (v) {
+    ], "Create Account", async function (v) {
         if (!v[0]) return "Enter the user's full name.";
         var email = v[1].toLowerCase();
         if (accounts.some(function (account) { return account.email === email; })) return "An account already uses this email.";
@@ -1012,14 +1015,12 @@ $("#importDataFile").addEventListener("change", function () {
     reader.onload = function () {
         var payload;
         try { payload = JSON.parse(String(reader.result)); }
-        catch (error) { modal("Import blocked", [], "Close", function () {}, true); $("#dlgErr").textContent = "Backup is not valid JSON."; return; }
+        catch (error) {         modal("Import blocked", [], "Close", function () {}, true); $("#dlgErr").textContent = "Backup is not valid JSON."; return; }
         var validationError = "";
         try { validationError = validateBackup(payload); } catch (error) { validationError = error.message; }
         if (validationError) { notice("Backup import blocked: " + validationError); this.value = ""; return; }
         var state = payload.state;
-        modal("Import DentSync backup", [
-            { l: "Validation", v: state.patients.length + " patients, " + state.bookings.length + " appointments" }
-        ], "Replace local data", function () {
+        modal("Import DentSync backup", [], "Replace Local Data", function () {
             if (!canMutate()) return saveFailureMessage();
             if (!backupState("backup-import")) return "A recovery snapshot could not be created.";
             var previousState = captureLocalState();
@@ -1187,7 +1188,7 @@ document.addEventListener("click", function (e) {
         if (currentRole !== "owner") return;
         var targetAccount = accounts.filter(function (account) { return account.email === resetButton.dataset.userReset; })[0];
         if (!targetAccount) return;
-        modal("Reset local password", [{ l: "New password (10+ characters)", t: "password", minLength: 10, required: true }], "Save password", async function (v) {
+        modal("Reset local password", [{ l: "New password (10+ characters)", t: "password", minLength: 10, required: true }], "Save Password", async function (v) {
             var credentials = await makePasswordHash(v[0]);
             targetAccount.salt = credentials.salt;
             targetAccount.passwordHash = credentials.hash;

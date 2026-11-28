@@ -65,7 +65,8 @@
                         <path d="M18 18l9 9" stroke="#444" stroke-width="2"/>
                     </svg>
                 </search>
-                <button type="button" class="icon bell notification-button" id="notificationBtn" aria-label="Show notifications">
+                <button type="button" class="bell notification-button" id="notificationBtn" aria-label="Show notifications">
+                    <span class="icon notification-icon" aria-hidden="true"></span>
                     <span class="notification-count" id="notificationCount" aria-hidden="true"></span>
                 </button>
                 <div class="profile-menu">
@@ -130,7 +131,7 @@
                         <label for="npConditions">Known conditions / allergies</label>
                         <input id="npConditions" type="text" placeholder="Conditions, allergies, or None">
                         <p class="match-policy" id="npMatchPolicy">Duplicate policy: matches use the same birthdate plus the same normalized name (ignoring case, accents, punctuation, extra spaces, and middle initials).</p>
-                        <button type="button" class="action-btn check-btn" id="npCheck">Check records</button>
+                        <button type="button" class="action-btn check-btn" id="npCheck">Check Records</button>
                         <div class="found-box" id="npResult" aria-live="polite"><p>Check the name and birthdate first. Any matching record appears here.</p></div>
                     </form>
 
@@ -157,7 +158,7 @@
             <section class="page" id="billing" aria-labelledby="billingTitle">
                 <header class="title-row">
                     <h2 id="billingTitle">Billing</h2>
-                    <button type="button" class="btn gray" id="addTx">Add treatment</button>
+                    <button type="button" class="btn gray" id="addTx">Add Treatment</button>
                 </header>
                 <div id="clinicBalances">
                     <h3 class="payment-title">Patient balances</h3>
@@ -172,7 +173,7 @@
                     <p>Outstanding balance</p>
                     <strong id="balTotal">₱ 2,000</strong>
                     <button type="button" class="btn cta" id="recordPay">Record Payment</button>
-                    <button type="button" class="btn plain" id="printBtn">Print receipt</button>
+                    <button type="button" class="btn plain" id="printBtn">Print Receipt</button>
                 </div>
                 <section class="print-receipt-layout" aria-label="Printable receipt">
                     <header class="receipt-header">
@@ -195,7 +196,7 @@
             <section class="page" id="settings" aria-labelledby="settingsTitle">
                 <header class="title-row">
                     <h2 id="settingsTitle">Users and Roles</h2>
-                    <button type="button" class="btn cta" id="addUser">+ Add user</button>
+                    <button type="button" class="btn cta" id="addUser">+ Add User</button>
                 </header>
                 <table class="data users-table" id="usersTable"><caption class="sr-only">Clinic users</caption></table>
 
@@ -237,16 +238,16 @@
                 <div class="box buffer-setting">
                     <label for="bufferMinutes">Appointment buffer (minutes)</label>
                     <input id="bufferMinutes" type="number" min="0" max="180" step="5" value="30">
-                    <button type="button" class="btn gray" id="saveBuffer">Save buffer</button>
+                    <button type="button" class="btn gray" id="saveBuffer">Save Buffer</button>
                 </div>
                 <div class="box clinic-data-tools" aria-labelledby="clinicDataTitle">
                     <h3 id="clinicDataTitle">Clinic setup and local data</h3>
                     <p class="muted-copy" id="clinicSetupStatus">Seeded demo records are clearly marked and are separate from clinic-entered records.</p>
                     <div class="data-actions">
-                        <button type="button" class="btn gray" id="cleanClinicBtn">Start clean clinic</button>
-                        <button type="button" class="btn gray" id="exportDataBtn">Export backup</button>
-                        <button type="button" class="btn" id="importDataBtn">Import backup</button>
-                        <button type="button" class="btn" id="restoreRecoveryBtn">Restore recovery snapshot</button>
+                        <button type="button" class="btn gray" id="cleanClinicBtn">Start Clean Clinic</button>
+                        <button type="button" class="btn gray" id="exportDataBtn">Export Backup</button>
+                        <button type="button" class="btn" id="importDataBtn">Import Backup</button>
+                        <button type="button" class="btn" id="restoreRecoveryBtn">Restore Recovery Snapshot</button>
                         <input type="file" id="importDataFile" accept="application/json,.json" hidden>
                     </div>
                     <p class="muted-copy">Backups include patients, appointments, users, accounts, supplies, and settings. Importing creates a recovery snapshot before it replaces local data.</p>
@@ -262,7 +263,7 @@
                     <div class="pda-report" id="pdaReport" aria-live="polite">
                         <p>No chart import has been prepared.</p>
                     </div>
-                    <button type="button" class="btn cta" id="commitPdaImport" disabled>Commit verified records</button>
+                    <button type="button" class="btn cta" id="commitPdaImport" disabled>Commit Verified Records</button>
                 </div>
             </section>
 
