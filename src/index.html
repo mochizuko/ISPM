@@ -250,7 +250,7 @@
                         <button type="button" class="btn" id="restoreRecoveryBtn">Restore Recovery Snapshot</button>
                         <input type="file" id="importDataFile" accept="application/json,.json" hidden>
                     </div>
-                    <p class="muted-copy">Backups include patients, appointments, users, accounts, supplies, and settings. Importing creates a recovery snapshot before it replaces local data.</p>
+                    <p class="muted-copy">Backups include patients, appointments, users, accounts, inventory, supply requests, stock history, and settings. Importing creates a recovery snapshot before it replaces local data.</p>
                     <details class="match-policy">
                         <summary>Duplicate-record match policy</summary>
                         <p>A record is a possible duplicate when it has the same birthdate and normalized name. Names ignore case, accents, punctuation, extra spaces, and middle initials. A shared phone number is not a duplicate match.</p>
@@ -268,12 +268,85 @@
             </section>
 
             <section class="page" id="logistics" aria-labelledby="logisticsTitle">
-                <header class="title-row">
-                    <h2 id="logisticsTitle">Clinic logistics and supplies</h2>
-                    <button type="button" class="btn cta" id="addSupply">+ Add Supply</button>
-                </header>
-                <p class="muted-copy">Scheduling logistics and supply status.</p>
-                <table class="data" id="supplyTable"><caption class="sr-only">Clinic supply status</caption></table>
+                <header class="title-row"><h2 id="logisticsTitle">Clinic Logistics and Supplies</h2></header>
+                <div class="logistics-tabs" role="tablist" aria-label="Logistics sections">
+                    <button type="button" class="logistics-tab active" role="tab" aria-selected="true" data-logistics-tab="overview">Overview</button>
+                    <button type="button" class="logistics-tab" role="tab" aria-selected="false" data-logistics-tab="inventory">Inventory</button>
+                    <button type="button" class="logistics-tab" role="tab" aria-selected="false" data-logistics-tab="supply">Supply</button>
+                </div>
+                <section class="logistics-panel" id="logisticsOverview" role="tabpanel" data-logistics-panel="overview">
+                    <div class="logistics-stats">
+                        <article class="box logistics-stat"><span>Total Items</span><strong id="statTotalItems">0</strong></article>
+                        <article class="box logistics-stat"><span>Available Stocks</span><strong id="statAvailableStocks">0</strong></article>
+                        <article class="box logistics-stat"><span>Low Stock</span><strong id="statLowStock">0</strong></article>
+                        <article class="box logistics-stat"><span>Out of Stock</span><strong id="statOutOfStock">0</strong></article>
+                        <article class="box logistics-stat"><span>Pending Deliveries</span><strong id="statPendingDeliveries">0</strong></article>
+                    </div>
+                    <div class="logistics-overview-grid">
+                        <section class="box logistics-overview-block">
+                            <h3>Upcoming Deliveries</h3>
+                            <div id="overviewUpcoming"></div>
+                        </section>
+                        <section class="box logistics-overview-block">
+                            <h3>Recent Inventory Activity</h3>
+                            <div class="table-scroll">
+                                <table class="data" id="overviewTransactions"><caption class="sr-only">Recent inventory activity</caption></table>
+                            </div>
+                        </section>
+                    </div>
+                </section>
+                <section class="logistics-panel" id="inventoryPanel" role="tabpanel" data-logistics-panel="inventory" hidden>
+                    <div class="logistics-section-heading">
+                        <div><h3>Inventory</h3><p class="muted-copy">Track stock levels, locations, and movements.</p></div>
+                        <button type="button" class="btn cta" id="addInventoryItem">+ Add Item</button>
+                    </div>
+                    <div class="logistics-toolbar">
+                        <label>Search <input id="inventorySearch" type="search" placeholder="Item, SKU, or location"></label>
+                        <label>Category <select id="inventoryCategory"><option value="">All categories</option></select></label>
+                        <label>Status <select id="inventoryStatus"><option value="">All statuses</option><option>In Stock</option><option>Low Stock</option><option>Out of Stock</option></select></label>
+                        <label>Sort by <select id="inventorySort">
+                            <option value="name">Name</option><option value="quantity">Quantity</option>
+                            <option value="category">Category</option><option value="status">Status</option>
+                            <option value="location">Location</option>
+                        </select></label>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data logistics-table" id="inventoryTable"><caption class="sr-only">Inventory items</caption></table>
+                    </div>
+                </section>
+                <section class="logistics-panel" id="supplyPanel" role="tabpanel" data-logistics-panel="supply" hidden>
+                    <div class="logistics-section-heading">
+                        <div><h3>Supply Schedule</h3><p class="muted-copy">Manage replenishment requests and incoming deliveries.</p></div>
+                        <button type="button" class="btn cta" id="addSupplyRequest">+ New Supply Request</button>
+                    </div>
+                    <div class="supply-overview-grid">
+                        <section class="box delivery-calendar-box">
+                            <div class="delivery-calendar-heading">
+                                <h3>Delivery Calendar</h3>
+                                <div class="delivery-calendar-controls">
+                                    <button type="button" class="btn" id="deliveryPrev" aria-label="Previous month">‹</button>
+                                    <strong id="deliveryMonth"></strong>
+                                    <button type="button" class="btn" id="deliveryNext" aria-label="Next month">›</button>
+                                    <button type="button" class="btn gray" id="deliveryToday">Today</button>
+                                </div>
+                            </div>
+                            <div class="table-scroll">
+                                <table class="calendar-month-grid delivery-calendar" id="deliveryCalendar"><caption class="sr-only">Monthly delivery schedule</caption></table>
+                            </div>
+                            <div class="selected-delivery-date">
+                                <h4 id="selectedDeliveryHeading"></h4>
+                                <div id="selectedDeliveryDetails"></div>
+                            </div>
+                        </section>
+                        <section class="box upcoming-deliveries-box">
+                            <h3>Upcoming Deliveries</h3>
+                            <div id="supplyUpcoming"></div>
+                        </section>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data logistics-table" id="supplyTable"><caption class="sr-only">Supply requests and delivery schedule</caption></table>
+                    </div>
+                </section>
             </section>
 
         </main>

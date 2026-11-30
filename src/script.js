@@ -38,7 +38,8 @@ function applyRolePermissions() {
     });
     $("#newBooking").hidden = !canManageAppointments();
     $("#bookBtn").hidden = !canManageAppointments();
-    $("#addSupply").hidden = !hasPermission("logistics.manage");
+    $("#addInventoryItem").hidden = !hasPermission("logistics.manage");
+    $("#addSupplyRequest").hidden = !hasPermission("logistics.manage");
     if (currentRole) {
         $(".user-name").textContent = currentUserName + " (" + roleLabels[currentRole] + ")";
         $(".avatar").textContent = currentRole === "owner" ? "DR" : currentRole === "secretary" ? "BP" : "DA";
@@ -113,7 +114,7 @@ document.getElementById("loginForm").addEventListener("submit", async function (
         renderBilling();
         renderTab();
         renderUsers();
-        renderSupplies();
+        renderLogistics();
         var allowed = rolePermissions[currentRole].pages;
         var hashName = location.hash ? location.hash.slice(1) : "";
         showPage(allowed.indexOf(hashName) !== -1 ? hashName : "calendar");
@@ -185,6 +186,149 @@ var cleanClinic = Boolean(storedState && storedState.cleanClinic);
 var supplies = storedState && Array.isArray(storedState.supplies) ? storedState.supplies : [
     ["Gloves (boxes)", "12", "In stock"], ["Masks (boxes)", "8", "In stock"], ["Dental bibs", "2", "Reorder soon"]
 ];
+var supplyStatuses = ["Pending", "Scheduled", "In Transit", "Received", "Cancelled"];
+function inventoryStatus(item) {
+    if (item.quantity <= 0) return "Out of Stock";
+    if (item.quantity <= item.minimumStock) return "Low Stock";
+    return "In Stock";
+}
+function inventoryFromLegacySupplies(records) {
+    return records.map(function (item, index) {
+        if (!Array.isArray(item) || !item[0]) throw new Error("A saved supply record is invalid.");
+        var quantity = Number(item[1]);
+        if (!Number.isFinite(quantity) || quantity < 0) {
+            throw new Error("A saved supply record is invalid.");
+        }
+        var inventoryItem = {
+            id: "legacy-" + String(index + 1),
+            name: String(item[0]),
+            category: "General",
+            sku: "LEG-" + String(index + 1).padStart(3, "0"),
+            quantity: quantity,
+            unit: "units",
+            minimumStock: 5,
+            location: "Main clinic"
+        };
+        inventoryItem.status = inventoryStatus(inventoryItem);
+        return inventoryItem;
+    });
+}
+function normalizeInventory(records) {
+    var ids = new Set(), skus = new Set();
+    return records.map(function (item) {
+        if (!item || typeof item !== "object") throw new Error("A saved inventory record is invalid.");
+        var quantity = Number(item.quantity), minimumStock = Number(item.minimumStock);
+        if (typeof item.id !== "string" || typeof item.name !== "string" ||
+            typeof item.sku !== "string" || !Number.isFinite(quantity) || quantity < 0 ||
+            !Number.isFinite(minimumStock) || minimumStock < 0) {
+            throw new Error("A saved inventory record is invalid.");
+        }
+        var normalizedSku = item.sku.trim().toLowerCase();
+        if (!item.name.trim() || !item.sku.trim() || ids.has(item.id) || skus.has(normalizedSku)) {
+            throw new Error("Saved inventory items must have unique IDs and SKUs.");
+        }
+        ids.add(item.id);
+        skus.add(normalizedSku);
+        var normalized = {
+            id: item.id,
+            name: item.name,
+            category: String(item.category || "General"),
+            sku: item.sku,
+            quantity: quantity,
+            unit: String(item.unit || "units"),
+            minimumStock: minimumStock,
+            location: String(item.location || "Main clinic")
+        };
+        normalized.status = inventoryStatus(normalized);
+        return normalized;
+    });
+}
+function normalizeSupplyRequests(records) {
+    var ids = new Set();
+    return records.map(function (request) {
+        if (!request || typeof request.id !== "string" || typeof request.supplier !== "string" ||
+            typeof request.expectedDate !== "string" || supplyStatuses.indexOf(request.status) === -1 ||
+            !Array.isArray(request.items) || !request.items.length) {
+            throw new Error("A saved supply request is invalid.");
+        }
+        var date = new Date(request.expectedDate + "T00:00");
+        if (!request.id || !request.supplier.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(request.expectedDate) ||
+            isNaN(date) || ymd(date) !== request.expectedDate || ids.has(request.id)) {
+            throw new Error("Saved supply requests must have unique IDs, suppliers, and valid delivery dates.");
+        }
+        ids.add(request.id);
+        var itemIds = new Set();
+        var items = request.items.map(function (line) {
+            var quantity = Number(line && line.quantity);
+            if (!line || typeof line.itemId !== "string" || !Number.isFinite(quantity) || quantity <= 0) {
+                throw new Error("A saved supply request item is invalid.");
+            }
+            if (itemIds.has(line.itemId)) throw new Error("A supply request cannot repeat the same inventory item.");
+            itemIds.add(line.itemId);
+            return { itemId: line.itemId, itemName: String(line.itemName || ""), quantity: quantity };
+        });
+        return {
+            id: request.id, supplier: request.supplier, expectedDate: request.expectedDate,
+            notes: String(request.notes || ""), status: request.status, items: items,
+            createdAt: String(request.createdAt || new Date().toISOString()),
+            receivedAt: request.receivedAt ? String(request.receivedAt) : ""
+        };
+    });
+}
+function normalizeInventoryTransactions(records) {
+    var ids = new Set(), receivedLines = new Set();
+    return records.map(function (transaction) {
+        var change = Number(transaction && transaction.change);
+        var quantity = Number(transaction && transaction.quantity);
+        var before = Number(transaction && transaction.before), after = Number(transaction && transaction.after);
+        if (!transaction || typeof transaction.id !== "string" || typeof transaction.itemId !== "string" ||
+            typeof transaction.itemName !== "string" || !Number.isFinite(change) ||
+            !Number.isFinite(quantity) || quantity < 0 || !Number.isFinite(before) || before < 0 ||
+            !Number.isFinite(after) || after < 0 || typeof transaction.createdAt !== "string") {
+            throw new Error("A saved inventory transaction is invalid.");
+        }
+        if (!transaction.id || ids.has(transaction.id)) throw new Error("Saved inventory transaction IDs must be unique.");
+        ids.add(transaction.id);
+        if (transaction.supplyRequestId) {
+            var receivedKey = transaction.supplyRequestId + ":" + transaction.itemId;
+            if (receivedLines.has(receivedKey)) throw new Error("A delivery cannot have duplicate stock-in transactions for an item.");
+            receivedLines.add(receivedKey);
+        }
+        return {
+            id: transaction.id, itemId: transaction.itemId, itemName: transaction.itemName,
+            type: String(transaction.type || "Adjustment"), quantity: quantity,
+            change: change, before: before, after: after,
+            note: String(transaction.note || ""), source: String(transaction.source || "manual"),
+            supplyRequestId: transaction.supplyRequestId ? String(transaction.supplyRequestId) : "",
+            createdAt: transaction.createdAt
+        };
+    });
+}
+var inventory = [];
+var supplyRequests = [];
+var inventoryTransactions = [];
+try {
+    if (storedState && storedState.inventory !== undefined && !Array.isArray(storedState.inventory)) {
+        throw new Error("Saved inventory records have an unsupported format.");
+    }
+    if (storedState && storedState.supplyRequests !== undefined && !Array.isArray(storedState.supplyRequests)) {
+        throw new Error("Saved supply requests have an unsupported format.");
+    }
+    if (storedState && storedState.inventoryTransactions !== undefined && !Array.isArray(storedState.inventoryTransactions)) {
+        throw new Error("Saved inventory history has an unsupported format.");
+    }
+    inventory = storedState && Array.isArray(storedState.inventory)
+        ? normalizeInventory(storedState.inventory)
+        : inventoryFromLegacySupplies(supplies);
+    supplyRequests = storedState && Array.isArray(storedState.supplyRequests) ? normalizeSupplyRequests(storedState.supplyRequests) : [];
+    inventoryTransactions = storedState && Array.isArray(storedState.inventoryTransactions) ? normalizeInventoryTransactions(storedState.inventoryTransactions) : [];
+} catch (error) {
+    storageReady = false;
+    storageError = "Saved logistics data could not be read (" + error.message + "). Logistics changes are disabled to protect the records.";
+    inventory = [];
+    supplyRequests = [];
+    inventoryTransactions = [];
+}
 var hours = ["9:00", "9:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "1:00", "1:30", "2:00", "2:30", "3:00", "3:30", "4:00", "4:30"];
 var bal = function (p) { return p.tx.reduce(function (a, t) { return a + t.cost - (t.discount || 0) - t.paid; }, 0); };
 function notice(message) { $("#appNotice").textContent = message; }
@@ -207,7 +351,14 @@ function saveFailureMessage() {
 function captureLocalState() {
     return JSON.stringify({
         patients: patients, users: users, accounts: accounts, bookings: bookings,
-        bufferMinutes: bufferMinutes, supplies: supplies, cleanClinic: cleanClinic
+        bufferMinutes: bufferMinutes, supplies: legacySupplyRows(), inventory: inventory,
+        supplyRequests: supplyRequests, inventoryTransactions: inventoryTransactions, cleanClinic: cleanClinic
+    });
+}
+function legacySupplyRows() {
+    return inventory.map(function (item) {
+        var status = item.status === "Low Stock" ? "Reorder soon" : item.status === "Out of Stock" ? "Out of stock" : "In stock";
+        return [item.name, String(item.quantity), status];
     });
 }
 function restoreLocalState(snapshot) {
@@ -218,13 +369,17 @@ function restoreLocalState(snapshot) {
     accounts = state.accounts;
     bookings = state.bookings;
     bufferMinutes = state.bufferMinutes;
-    supplies = state.supplies;
+    supplies = Array.isArray(state.supplies) ? state.supplies : [];
+    inventory = Array.isArray(state.inventory) ? normalizeInventory(state.inventory) : inventoryFromLegacySupplies(supplies);
+    supplyRequests = Array.isArray(state.supplyRequests) ? normalizeSupplyRequests(state.supplyRequests) : [];
+    inventoryTransactions = Array.isArray(state.inventoryTransactions) ? normalizeInventoryTransactions(state.inventoryTransactions) : [];
+    supplies = legacySupplyRows();
     cleanClinic = Boolean(state.cleanClinic);
     cur = patients.filter(function (patient) { return patient.id === patientId; })[0] || patients[0];
     renderCal();
     renderPatients($("#search").value);
     renderUsers();
-    renderSupplies();
+    renderLogistics();
     renderBilling();
     renderTab();
     $("#bufferMinutes").value = bufferMinutes;
@@ -234,8 +389,10 @@ function saveData() {
     try {
         localStorage.setItem(storageKey, JSON.stringify({
             patients: patients, users: users, accounts: accounts, bookings: bookings,
-            bufferMinutes: bufferMinutes, supplies: supplies, cleanClinic: cleanClinic
+            bufferMinutes: bufferMinutes, supplies: legacySupplyRows(), inventory: inventory,
+            supplyRequests: supplyRequests, inventoryTransactions: inventoryTransactions, cleanClinic: cleanClinic
         }));
+        supplies = legacySupplyRows();
         return true;
     } catch (error) {
         storageReady = false;
@@ -256,7 +413,7 @@ function updateNetworkState() {
     if (setupStatus) setupStatus.textContent = cleanClinic
         ? "Clean clinic mode: seeded patient and appointment fixtures are not loaded."
         : "Demo mode: seeded patient and appointment fixtures are clearly marked. Use Start clean clinic to remove them.";
-    document.querySelectorAll("#newBooking, #bookBtn, #editPatientBtn, #addTx, #recordPay, #addUser, #saveBuffer, #npCheck").forEach(function (button) {
+    document.querySelectorAll("#newBooking, #bookBtn, #editPatientBtn, #addTx, #recordPay, #addUser, #saveBuffer, #npCheck, #addInventoryItem, #addSupplyRequest").forEach(function (button) {
         button.disabled = !navigator.onLine || !storageReady;
     });
 }
@@ -299,7 +456,7 @@ async function initializeLocalAccounts() {
     updateAuthSetup();
     restoreSession();
     renderUsers();
-    renderSupplies();
+    renderLogistics();
     renderCal();
     renderPatients($("#search").value);
     renderBilling();
@@ -382,7 +539,9 @@ function modal(title, fields, cta, ok, readOnly) {
         }
         else dlg.close();
     };
-    dlg.showModal(); $("#f0").focus();
+    dlg.showModal();
+    var firstField = $("#f0");
+    if (firstField) firstField.focus();
 }
 $("#dlgCancel").onclick = function () { dlg.close(); };
 
@@ -918,47 +1077,612 @@ function renderUsers() {
     });
     $("#usersTable").innerHTML = h + "</tbody>";
 }
-function renderSupplies() {
-    var canManageSupplies = hasPermission("logistics.manage");
-    var h = "<caption class=sr-only>Clinic supply status</caption><thead><tr><th scope=col>Item</th><th scope=col>Quantity</th><th scope=col>Status</th>" + (canManageSupplies ? "<th scope=col>Actions</th>" : "") + "</tr></thead><tbody>";
-    supplies.forEach(function (item, index) {
-        h += "<tr><td>" + esc(item[0]) + "</td><td>" + esc(item[1]) + "</td><td>" + esc(item[2]) + "</td>";
-        if (canManageSupplies) h += '<td><button type="button" class="action-btn" data-supply-edit="' + index + '">Edit</button></td>';
-        h += "</tr>";
-    });
-    $("#supplyTable").innerHTML = h + "</tbody>";
+var deliveryMonth = new Date();
+var selectedDeliveryDate = ymd(new Date());
+function canViewLogistics() {
+    return hasPermission("logistics.view") || hasPermission("logistics.manage");
 }
-function openSupplyForm(index) {
-    if (!hasPermission("logistics.manage")) return;
-    var editing = Number.isInteger(index);
-    var item = editing ? supplies[index] : null;
+function canManageLogistics() {
+    if (!hasPermission("logistics.manage")) {
+        notice("You do not have permission to manage Logistics records.");
+        return false;
+    }
+    return canMutate();
+}
+function logisticsId(prefix) {
+    var id;
+    do {
+        id = prefix + "-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 7).toUpperCase();
+    } while (inventory.some(function (item) { return item.id === id; }) ||
+        supplyRequests.some(function (request) { return request.id === id; }) ||
+        inventoryTransactions.some(function (transaction) { return transaction.id === id; }));
+    return id;
+}
+function logisticsBadge(status) {
+    var className = status === "In Stock" || status === "Received" ? "ok"
+        : status === "Low Stock" || status === "Pending" || status === "Scheduled" || status === "In Transit" ? "warn"
+            : status === "Out of Stock" ? "err" : "";
+    return '<span class="badge ' + className + '">' + esc(status) + "</span>";
+}
+function requestItemsLabel(request) {
+    return request.items.map(function (line) {
+        var item = inventory.filter(function (candidate) { return candidate.id === line.itemId; })[0];
+        return esc(item ? item.name : line.itemName || "Removed item") + " × " + esc(line.quantity);
+    }).join(", ");
+}
+function outstandingRequests() {
+    return supplyRequests.filter(function (request) {
+        return request.status !== "Received" && request.status !== "Cancelled";
+    });
+}
+function upcomingRequests() {
+    var today = ymd(new Date());
+    return outstandingRequests().filter(function (request) {
+        return request.expectedDate >= today;
+    }).sort(function (a, b) {
+        return a.expectedDate.localeCompare(b.expectedDate);
+    });
+}
+function renderLogistics() {
+    inventory.forEach(function (item) { item.status = inventoryStatus(item); });
+    renderLogisticsTabs();
+    renderOverview();
+    renderInventory();
+    renderSupplySchedule();
+    renderDeliveryCalendar();
+}
+function renderLogisticsTabs() {
+    if (!canViewLogistics()) return;
+    document.querySelectorAll("[data-logistics-tab]").forEach(function (button) {
+        var active = button.dataset.logisticsTab === activeLogisticsTab;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", String(active));
+        document.querySelector('[data-logistics-panel="' + button.dataset.logisticsTab + '"]').hidden = !active;
+    });
+}
+var activeLogisticsTab = "overview";
+function showLogisticsTab(tabName) {
+    if (!canViewLogistics()) return;
+    if (["overview", "inventory", "supply"].indexOf(tabName) === -1) return;
+    activeLogisticsTab = tabName;
+    renderLogisticsTabs();
+}
+document.querySelectorAll("[data-logistics-tab]").forEach(function (button) {
+    button.addEventListener("click", function () { showLogisticsTab(this.dataset.logisticsTab); });
+});
+function renderOverview() {
+    var lowStock = inventory.filter(function (item) { return item.status === "Low Stock"; }).length;
+    var outOfStock = inventory.filter(function (item) { return item.status === "Out of Stock"; }).length;
+    var available = inventory.reduce(function (total, item) { return total + item.quantity; }, 0);
+    $("#statTotalItems").textContent = String(inventory.length);
+    $("#statAvailableStocks").textContent = available.toLocaleString("en-US");
+    $("#statLowStock").textContent = String(lowStock);
+    $("#statOutOfStock").textContent = String(outOfStock);
+    $("#statPendingDeliveries").textContent = String(outstandingRequests().length);
+
+    var upcoming = upcomingRequests().slice(0, 5);
+    var upcomingHtml = upcoming.length ? '<ul class="logistics-list">' : '<p class="logistics-empty">No upcoming deliveries.</p>';
+    upcoming.forEach(function (request) {
+        upcomingHtml += '<li><button type="button" class="logistics-link" data-supply-view="' + esc(request.id) + '">' +
+            '<strong>' + esc(request.expectedDate) + " · " + esc(request.supplier) + "</strong><span>" +
+            requestItemsLabel(request) + "</span></button></li>";
+    });
+    if (upcoming.length) upcomingHtml += "</ul>";
+    $("#overviewUpcoming").innerHTML = upcomingHtml;
+
+    var recent = inventoryTransactions.slice().sort(function (a, b) {
+        return b.createdAt.localeCompare(a.createdAt);
+    }).slice(0, 6);
+    var history = "<thead><tr><th scope=col>Date</th><th scope=col>Item</th><th scope=col>Movement</th><th scope=col>Quantity</th></tr></thead><tbody>";
+    recent.forEach(function (transaction) {
+        var quantity = transaction.change > 0 ? "+" + transaction.change : String(transaction.change);
+        history += "<tr><td>" + esc(transaction.createdAt.slice(0, 10)) + "</td><td>" + esc(transaction.itemName) +
+            "</td><td>" + esc(transaction.type) + "</td><td>" + esc(quantity) + "</td></tr>";
+    });
+    if (!recent.length) history += '<tr><td colspan="4">No inventory activity recorded.</td></tr>';
+    $("#overviewTransactions").innerHTML = history + "</tbody>";
+}
+function renderInventoryFilters() {
+    var categorySelect = $("#inventoryCategory");
+    var selectedCategory = categorySelect.value;
+    var categories = Array.from(new Set(inventory.map(function (item) { return item.category; }))).sort();
+    categorySelect.innerHTML = '<option value="">All categories</option>' + categories.map(function (category) {
+        return '<option value="' + esc(category) + '">' + esc(category) + "</option>";
+    }).join("");
+    if (categories.indexOf(selectedCategory) !== -1) categorySelect.value = selectedCategory;
+}
+function renderInventory() {
+    renderInventoryFilters();
+    var query = $("#inventorySearch").value.trim().toLowerCase();
+    var category = $("#inventoryCategory").value;
+    var status = $("#inventoryStatus").value;
+    var sort = $("#inventorySort").value;
+    var rows = inventory.filter(function (item) {
+        return (!query || [item.name, item.sku, item.category, item.location].some(function (value) {
+            return value.toLowerCase().indexOf(query) !== -1;
+        })) && (!category || item.category === category) && (!status || item.status === status);
+    });
+    rows.sort(function (a, b) {
+        var left = a[sort], right = b[sort];
+        if (typeof left === "number") return left - right || a.name.localeCompare(b.name);
+        return String(left).localeCompare(String(right)) || a.name.localeCompare(b.name);
+    });
+    var h = "<thead><tr><th scope=col>Item Name</th><th scope=col>Category</th><th scope=col>SKU</th><th scope=col>Quantity</th><th scope=col>Unit</th><th scope=col>Minimum Stock</th><th scope=col>Location</th><th scope=col>Status</th><th scope=col>Actions</th></tr></thead><tbody>";
+    rows.forEach(function (item) {
+        h += '<tr><td>' + esc(item.name) + "</td><td>" + esc(item.category) + "</td><td>" + esc(item.sku) +
+            "</td><td>" + esc(item.quantity) + "</td><td>" + esc(item.unit) + "</td><td>" + esc(item.minimumStock) +
+            "</td><td>" + esc(item.location) + "</td><td>" + logisticsBadge(item.status) + '</td><td class="logistics-actions"><div class="logistics-action-list">' +
+            '<button type="button" class="action-btn" data-inventory-action="view" data-inventory-id="' + esc(item.id) + '">View</button>';
+        if (hasPermission("logistics.manage")) {
+            h += '<button type="button" class="action-btn" data-inventory-action="edit" data-inventory-id="' + esc(item.id) + '">Edit</button>' +
+                '<button type="button" class="action-btn" data-inventory-action="delete" data-inventory-id="' + esc(item.id) + '">Delete</button>' +
+                '<button type="button" class="action-btn" data-inventory-action="in" data-inventory-id="' + esc(item.id) + '">Stock In</button>' +
+                '<button type="button" class="action-btn" data-inventory-action="out" data-inventory-id="' + esc(item.id) + '">Stock Out</button>' +
+                '<button type="button" class="action-btn" data-inventory-action="adjust" data-inventory-id="' + esc(item.id) + '">Adjust</button>';
+        }
+        h += "</div></td></tr>";
+    });
+    if (!rows.length) h += '<tr><td colspan="9">No inventory items match these filters.</td></tr>';
+    $("#inventoryTable").innerHTML = h + "</tbody>";
+}
+function inventoryById(id) {
+    return inventory.filter(function (item) { return item.id === id; })[0];
+}
+function inventoryTransactionsFor(id) {
+    return inventoryTransactions.filter(function (transaction) { return transaction.itemId === id; })
+        .sort(function (a, b) { return b.createdAt.localeCompare(a.createdAt); });
+}
+function openInventoryDetails(id) {
+    var item = inventoryById(id);
+    if (!item || !canViewLogistics()) return;
+    var transactions = inventoryTransactionsFor(id);
+    var history = transactions.length ? '<div class="table-scroll"><table class="data"><thead><tr><th>Date</th><th>Type</th><th>Change</th><th>Reason</th></tr></thead><tbody>' +
+        transactions.map(function (transaction) {
+            return "<tr><td>" + esc(transaction.createdAt.slice(0, 10)) + "</td><td>" + esc(transaction.type) +
+                "</td><td>" + esc(transaction.change > 0 ? "+" + transaction.change : transaction.change) +
+                "</td><td>" + esc(transaction.note || transaction.source || "—") + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : '<p class="logistics-empty">No stock movements recorded.</p>';
+    modal("Inventory item details", [], "Close", function () {}, true);
+    $("#dlgBody").innerHTML = '<dl class="logistics-details">' +
+        "<dt>Item</dt><dd>" + esc(item.name) + "</dd><dt>Category</dt><dd>" + esc(item.category) +
+        "</dd><dt>SKU</dt><dd>" + esc(item.sku) + "</dd><dt>Quantity</dt><dd>" + esc(item.quantity) + " " +
+        esc(item.unit) + "</dd><dt>Minimum stock</dt><dd>" + esc(item.minimumStock) +
+        "</dd><dt>Location</dt><dd>" + esc(item.location) + "</dd><dt>Status</dt><dd>" + logisticsBadge(item.status) +
+        "</dd></dl><h3 class=\"logistics-history-title\">Inventory Transaction History</h3>" + history;
+}
+function openInventoryForm(id) {
+    if (!canManageLogistics()) return;
+    var editing = Boolean(id);
+    var item = editing ? inventoryById(id) : null;
     if (editing && !item) return;
-    modal(editing ? "Edit supply" : "Add supply", [
-        { l: "Item", v: item ? item[0] : "", required: true },
-        { l: "Quantity", t: "number", v: item ? item[1] : "0", required: true },
-        { l: "Status", opts: ["In stock", "Reorder soon", "Out of stock"], v: item ? item[2] : "In stock" }
-    ], editing ? "Save Changes" : "Add Supply", function (values) {
-        if (!hasPermission("logistics.manage")) return "You do not have permission to manage supplies.";
-        var name = values[0].trim();
-        var quantity = Number(values[1]);
-        if (!name) return "Enter a supply item name.";
-        if (!Number.isFinite(quantity) || quantity < 0) return "Enter a quantity of zero or more.";
-        if (supplies.some(function (supply, i) {
-            return i !== index && supply[0].trim().toLowerCase() === name.toLowerCase();
-        })) return "A supply item with that name already exists.";
-        var updated = [name, String(quantity), values[2]];
-        if (editing) supplies[index] = updated;
-        else supplies.push(updated);
-        if (!saveData()) return saveFailureMessage();
-        renderSupplies();
-        notice(editing ? "Supply updated." : "Supply added.");
+    var fields = editing ? [
+        { l: "Item Name", v: item.name, required: true },
+        { l: "Category", v: item.category, required: true },
+        { l: "SKU", v: item.sku, required: true },
+        { l: "Unit", v: item.unit, required: true },
+        { l: "Minimum Stock", t: "number", v: String(item.minimumStock), required: true },
+        { l: "Location", v: item.location, required: true }
+    ] : [
+        { l: "Item Name", required: true },
+        { l: "Category", v: "General", required: true },
+        { l: "SKU", required: true },
+        { l: "Opening Quantity", t: "number", v: "0", required: true },
+        { l: "Unit", v: "units", required: true },
+        { l: "Minimum Stock", t: "number", v: "5", required: true },
+        { l: "Location", v: "Main clinic", required: true }
+    ];
+    modal(editing ? "Edit inventory item" : "Add inventory item", fields, editing ? "Save Changes" : "Add Item", function (values) {
+        if (!canManageLogistics()) return "You do not have permission to manage inventory.";
+        var name = values[0].trim(), category = values[1].trim(), sku = values[2].trim();
+        var unit = editing ? values[3].trim() : values[4].trim();
+        var minimumStock = Number(editing ? values[4] : values[5]);
+        var location = (editing ? values[5] : values[6]).trim();
+        var quantity = editing ? item.quantity : Number(values[3]);
+        if (!name || !category || !sku || !unit || !location) return "Complete all inventory item details.";
+        if (!Number.isFinite(quantity) || quantity < 0 || !Number.isFinite(minimumStock) || minimumStock < 0) {
+            return "Quantities and minimum stock must be zero or more.";
+        }
+        if (inventory.some(function (candidate) {
+            return candidate.id !== id && (candidate.sku.toLowerCase() === sku.toLowerCase() ||
+                candidate.name.toLowerCase() === name.toLowerCase());
+        })) return "An inventory item already uses that name or SKU.";
+        var previous = captureLocalState();
+        if (editing) {
+            item.name = name;
+            item.category = category;
+            item.sku = sku;
+            item.unit = unit;
+            item.minimumStock = minimumStock;
+            item.location = location;
+            item.status = inventoryStatus(item);
+        } else {
+            item = {
+                id: logisticsId("INV"), name: name, category: category, sku: sku, quantity: quantity,
+                unit: unit, minimumStock: minimumStock, location: location
+            };
+            item.status = inventoryStatus(item);
+            inventory.push(item);
+            if (quantity > 0) inventoryTransactions.push({
+                id: logisticsId("TX"), itemId: item.id, itemName: item.name,
+                type: "Opening Stock", quantity: quantity, change: quantity, before: 0, after: quantity,
+                note: "Opening balance", source: "manual", createdAt: new Date().toISOString()
+            });
+        }
+        if (!saveData()) {
+            restoreLocalState(previous);
+            return saveFailureMessage();
+        }
+        renderLogistics();
+        notice(editing ? "Inventory item updated." : "Inventory item added.");
     });
 }
-on("#addSupply", function () { openSupplyForm(); });
+function deleteInventoryItem(id) {
+    if (!canManageLogistics()) return;
+    var item = inventoryById(id);
+    if (!item) return;
+    var hasOpenRequest = supplyRequests.some(function (request) {
+        return request.status !== "Received" && request.status !== "Cancelled" &&
+            request.items.some(function (line) { return line.itemId === id; });
+    });
+    if (hasOpenRequest) {
+        notice("This item is referenced by an active supply request. Cancel or complete that request before deleting the item.");
+        return;
+    }
+    if (!confirm("Delete " + item.name + " from inventory? Transaction history will be retained.")) return;
+    var previous = captureLocalState();
+    inventory = inventory.filter(function (candidate) { return candidate.id !== id; });
+    if (!saveData()) {
+        restoreLocalState(previous);
+        notice(saveFailureMessage());
+        return;
+    }
+    renderLogistics();
+    notice("Inventory item deleted. Historical transactions were retained.");
+}
+function openStockMovement(id, type) {
+    if (!canManageLogistics()) return;
+    var item = inventoryById(id);
+    if (!item) return;
+    var adjustment = type === "adjust";
+    var fields = [
+        { l: adjustment ? "New Quantity" : "Quantity", t: "number", v: adjustment ? String(item.quantity) : "", required: true },
+        { l: "Reason / Note", ph: "Optional" }
+    ];
+    var title = type === "in" ? "Stock In" : type === "out" ? "Stock Out" : "Adjust Stock";
+    modal(title + " · " + item.name, fields, "Save Movement", function (values) {
+        if (!canManageLogistics()) return "You do not have permission to record stock movements.";
+        var current = inventoryById(id);
+        if (!current) return "This inventory item no longer exists.";
+        var value = Number(values[0]), before = current.quantity, after, change;
+        if (!Number.isFinite(value) || value < 0 || (!adjustment && value === 0)) return "Enter a valid quantity.";
+        if (type === "in") { change = value; after = before + value; }
+        else if (type === "out") { change = -value; after = before - value; }
+        else { after = value; change = after - before; }
+        if (!Number.isFinite(after)) return "The resulting inventory quantity is too large.";
+        if (after < 0) return "Stock Out cannot reduce inventory below zero.";
+        var previous = captureLocalState();
+        current.quantity = after;
+        current.status = inventoryStatus(current);
+        inventoryTransactions.push({
+            id: logisticsId("TX"), itemId: current.id, itemName: current.name,
+            type: type === "in" ? "Stock In" : type === "out" ? "Stock Out" : "Adjustment",
+            quantity: Math.abs(change), change: change, before: before, after: after,
+            note: values[1].trim(), source: "manual", createdAt: new Date().toISOString()
+        });
+        if (!saveData()) {
+            restoreLocalState(previous);
+            return saveFailureMessage();
+        }
+        renderLogistics();
+        notice("Stock movement recorded.");
+    });
+}
+on("#addInventoryItem", function () { openInventoryForm(); });
+on("#inventoryTable", function (event) {
+    var button = event.target.closest("[data-inventory-action]");
+    if (!button) return;
+    var id = button.dataset.inventoryId, action = button.dataset.inventoryAction;
+    if (action === "view") openInventoryDetails(id);
+    else if (!hasPermission("logistics.manage")) notice("You do not have permission to manage inventory.");
+    else if (action === "edit") openInventoryForm(id);
+    else if (action === "delete") deleteInventoryItem(id);
+    else if (["in", "out", "adjust"].indexOf(action) !== -1) openStockMovement(id, action);
+});
+["inventorySearch"].forEach(function (selector) {
+    $("#" + selector).addEventListener("input", renderInventory);
+});
+["inventoryCategory", "inventoryStatus", "inventorySort"].forEach(function (selector) {
+    $("#" + selector).addEventListener("change", renderInventory);
+});
+function supplyLineMarkup(line) {
+    var options = '<option value="">Select inventory item</option>' + inventory.map(function (item) {
+        return '<option value="' + esc(item.id) + '"' + (line && line.itemId === item.id ? " selected" : "") + ">" +
+            esc(item.name + " (" + item.sku + ")") + "</option>";
+    }).join("");
+    return '<div class="supply-request-line"><label>Inventory Item<select data-supply-item required>' + options +
+        '</select></label><label>Requested Quantity<input type="number" min="0.01" step="any" value="' +
+        esc(line ? line.quantity : "1") + '" data-supply-quantity required></label><button type="button" class="action-btn" data-supply-remove>Remove</button></div>';
+}
+function supplyLinesMarkup(lines) {
+    return (lines && lines.length ? lines : [{}]).map(supplyLineMarkup).join("");
+}
+function validStatusTransition(oldStatus, newStatus) {
+    if (oldStatus === newStatus) return true;
+    var transitions = {
+        "Pending": ["Scheduled", "In Transit", "Received", "Cancelled"],
+        "Scheduled": ["In Transit", "Received", "Cancelled"],
+        "In Transit": ["Received", "Cancelled"],
+        "Received": [],
+        "Cancelled": []
+    };
+    return (transitions[oldStatus] || []).indexOf(newStatus) !== -1;
+}
+function openSupplyRequestForm(id) {
+    if (!canManageLogistics()) return;
+    var editing = Boolean(id);
+    var request = editing ? supplyRequests.filter(function (candidate) { return candidate.id === id; })[0] : null;
+    if (editing && (!request || request.status === "Received" || request.status === "Cancelled")) return;
+    var fields = [
+        { l: "Supplier", v: request ? request.supplier : "", required: true },
+        { l: "Expected Delivery Date", t: "date", v: request ? request.expectedDate : ymd(new Date()), required: true },
+        { l: "Delivery Notes / Remarks", v: request ? request.notes : "" }
+    ];
+    if (editing) fields.push({ l: "Delivery Status", opts: supplyStatuses, v: request.status, required: true });
+    modal(editing ? "Edit Supply Request" : "Create Supply Request", fields, editing ? "Save Changes" : "Create Request", function (values) {
+        if (!canManageLogistics()) return "You do not have permission to manage supply requests.";
+        var supplier = values[0].trim(), expectedDate = values[1], notes = values[2].trim();
+        var status = editing ? values[3] : "Pending";
+        var lines = Array.prototype.slice.call($("#supplyRequestLines").querySelectorAll(".supply-request-line")).map(function (line) {
+            var itemId = line.querySelector("[data-supply-item]").value;
+            var item = inventoryById(itemId);
+            return {
+                itemId: itemId,
+                itemName: item ? item.name : "",
+                quantity: Number(line.querySelector("[data-supply-quantity]").value)
+            };
+        });
+        if (!supplier || !expectedDate || isNaN(new Date(expectedDate + "T00:00"))) return "Enter a supplier and expected delivery date.";
+        if (!lines.length || lines.some(function (line) { return !line.itemId || !Number.isFinite(line.quantity) || line.quantity <= 0; })) {
+            return "Choose at least one inventory item and enter a requested quantity greater than zero.";
+        }
+        if (new Set(lines.map(function (line) { return line.itemId; })).size !== lines.length) return "Each inventory item can appear only once in a request.";
+        if (lines.some(function (line) { return !inventoryById(line.itemId); })) return "A selected inventory item no longer exists.";
+        if (editing && !validStatusTransition(request.status, status)) return "That delivery status transition is not allowed.";
+
+        var previous = captureLocalState();
+        var savedRequest = request || { id: logisticsId("REQ"), createdAt: new Date().toISOString() };
+        savedRequest.supplier = supplier;
+        savedRequest.expectedDate = expectedDate;
+        savedRequest.notes = notes;
+        savedRequest.items = lines;
+        if (!editing) {
+            savedRequest.status = "Pending";
+            supplyRequests.push(savedRequest);
+        } else {
+            savedRequest.status = status;
+        }
+        if (status === "Received") {
+            var receiptError = receiveRequestStock(savedRequest);
+            if (receiptError) {
+                restoreLocalState(previous);
+                return receiptError;
+            }
+        }
+        if (!saveData()) {
+            restoreLocalState(previous);
+            return saveFailureMessage();
+        }
+        renderLogistics();
+        notice(editing ? "Supply request updated." : "Supply request created.");
+    });
+    var linesRoot = document.createElement("div");
+    linesRoot.id = "supplyRequestLines";
+    linesRoot.className = "supply-request-lines";
+    linesRoot.innerHTML = supplyLinesMarkup(request ? request.items : null);
+    $("#dlgBody").appendChild(linesRoot);
+    var addLine = document.createElement("button");
+    addLine.type = "button";
+    addLine.className = "action-btn";
+    addLine.id = "addSupplyLine";
+    addLine.textContent = "+ Add Item";
+    $("#dlgBody").appendChild(addLine);
+}
+function receiveRequestStock(request) {
+    if (inventoryTransactions.some(function (transaction) {
+        return transaction.supplyRequestId === request.id;
+    })) return "Stock-in has already been recorded for this delivery.";
+    var movements = [];
+    for (var i = 0; i < request.items.length; i++) {
+        var line = request.items[i], item = inventoryById(line.itemId);
+        if (!item) return "A requested inventory item no longer exists; update the request before receiving it.";
+        if (!Number.isFinite(line.quantity) || line.quantity <= 0) return "A requested quantity is invalid.";
+        var after = item.quantity + line.quantity;
+        if (!Number.isFinite(after)) return "The received quantity would exceed the supported inventory range.";
+        movements.push({ item: item, line: line, before: item.quantity, after: after });
+    }
+    movements.forEach(function (movement) {
+        movement.item.quantity = movement.after;
+        movement.item.status = inventoryStatus(movement.item);
+        inventoryTransactions.push({
+            id: logisticsId("TX"), itemId: movement.item.id, itemName: movement.item.name,
+            type: "Stock In", quantity: movement.line.quantity, change: movement.line.quantity,
+            before: movement.before, after: movement.after, note: "Received from " + request.supplier,
+            source: "supply", supplyRequestId: request.id, createdAt: new Date().toISOString()
+        });
+    });
+    request.status = "Received";
+    request.receivedAt = new Date().toISOString();
+    return "";
+}
+function deleteSupplyRequest(id) {
+    if (!canManageLogistics()) return;
+    var request = supplyRequests.filter(function (candidate) { return candidate.id === id; })[0];
+    if (!request || request.status === "Received") return;
+    if (!confirm("Delete supply request " + id + "?")) return;
+    var previous = captureLocalState();
+    supplyRequests = supplyRequests.filter(function (candidate) { return candidate.id !== id; });
+    if (!saveData()) {
+        restoreLocalState(previous);
+        notice(saveFailureMessage());
+        return;
+    }
+    renderLogistics();
+    notice("Supply request deleted.");
+}
+function openSupplyDetails(id) {
+    if (!canViewLogistics()) return;
+    var request = supplyRequests.filter(function (candidate) { return candidate.id === id; })[0];
+    if (!request) return;
+    modal("Supply Request " + request.id, [], "Close", function () {}, true);
+    $("#dlgBody").innerHTML = '<dl class="logistics-details"><dt>Supplier</dt><dd>' + esc(request.supplier) +
+        "</dd><dt>Expected delivery</dt><dd>" + esc(request.expectedDate) + "</dd><dt>Status</dt><dd>" +
+        logisticsBadge(request.status) + "</dd><dt>Items</dt><dd>" + requestItemsLabel(request) +
+        "</dd><dt>Notes</dt><dd>" + esc(request.notes || "—") + "</dd></dl>";
+}
+function renderSupplySchedule() {
+    var h = "<thead><tr><th scope=col>Request ID</th><th scope=col>Items</th><th scope=col>Requested Quantity</th><th scope=col>Supplier</th><th scope=col>Expected Delivery</th><th scope=col>Status</th><th scope=col>Actions</th></tr></thead><tbody>";
+    supplyRequests.slice().sort(function (a, b) { return a.expectedDate.localeCompare(b.expectedDate); }).forEach(function (request) {
+        var quantities = request.items.map(function (line) {
+            var item = inventoryById(line.itemId);
+            return line.quantity + " " + (item ? item.unit : "units");
+        }).join(", ");
+        h += "<tr><td>" + esc(request.id) + "</td><td>" + requestItemsLabel(request) + "</td><td>" +
+            esc(quantities) + "</td><td>" + esc(request.supplier) + "</td><td>" + esc(request.expectedDate) +
+            "</td><td>" + logisticsBadge(request.status) + '</td><td class="logistics-actions"><div class="logistics-action-list">' +
+            '<button type="button" class="action-btn" data-supply-action="view" data-supply-id="' + esc(request.id) + '">View</button>';
+        if (hasPermission("logistics.manage")) {
+            if (request.status !== "Received" && request.status !== "Cancelled") {
+                h += '<button type="button" class="action-btn" data-supply-action="edit" data-supply-id="' + esc(request.id) + '">Edit</button>' +
+                    '<button type="button" class="action-btn" data-supply-action="delete" data-supply-id="' + esc(request.id) + '">Delete</button>' +
+                    '<button type="button" class="action-btn" data-supply-action="receive" data-supply-id="' + esc(request.id) + '">Mark Received</button>';
+            } else if (request.status === "Cancelled") {
+                h += '<button type="button" class="action-btn" data-supply-action="delete" data-supply-id="' + esc(request.id) + '">Delete</button>';
+            } else {
+                h += '<button type="button" class="action-btn" disabled title="Received deliveries are retained for audit">Edit</button>' +
+                    '<button type="button" class="action-btn" disabled title="Received deliveries are retained for audit">Delete</button>';
+            }
+        }
+        h += "</div></td></tr>";
+    });
+    if (!supplyRequests.length) h += '<tr><td colspan="7">No supply requests have been created.</td></tr>';
+    $("#supplyTable").innerHTML = h + "</tbody>";
+
+    var upcoming = upcomingRequests();
+    var list = upcoming.length ? '<ul class="logistics-list">' : '<p class="logistics-empty">No upcoming deliveries.</p>';
+    upcoming.forEach(function (request) {
+        list += '<li><button type="button" class="logistics-link" data-supply-view="' + esc(request.id) + '">' +
+            "<strong>" + esc(request.expectedDate) + " · " + esc(request.supplier) + "</strong><span>" +
+            requestItemsLabel(request) + " · " + esc(request.status) + "</span></button></li>";
+    });
+    if (upcoming.length) list += "</ul>";
+    $("#supplyUpcoming").innerHTML = list;
+}
+function renderDeliveryCalendar() {
+    var first = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth(), 1);
+    var gridStart = new Date(first);
+    gridStart.setDate(first.getDate() - ((first.getDay() + 6) % 7));
+    $("#deliveryMonth").textContent = deliveryMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    var h = "<thead><tr>";
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach(function (day) { h += "<th scope=col>" + day + "</th>"; });
+    h += "</tr></thead><tbody>";
+    for (var week = 0; week < 6; week++) {
+        h += "<tr>";
+        for (var dayIndex = 0; dayIndex < 7; dayIndex++) {
+            var day = new Date(gridStart);
+            day.setDate(gridStart.getDate() + week * 7 + dayIndex);
+            var date = ymd(day);
+            var requests = outstandingRequests().filter(function (request) { return request.expectedDate === date; });
+            h += '<td><button type="button" class="delivery-day' + (day.getMonth() !== deliveryMonth.getMonth() ? " outside" : "") +
+                (requests.length ? " has-deliveries" : "") + (selectedDeliveryDate === date ? " selected" : "") +
+                '" data-delivery-date="' + date + '" aria-label="' + esc(day.toLocaleDateString("en-US", {
+                    weekday: "long", month: "long", day: "numeric", year: "numeric"
+                })) + (requests.length ? ", " + requests.length + (requests.length === 1 ? " delivery" : " deliveries") : ", no deliveries") +
+                '"><span class="month-day-number">' + day.getDate() + "</span>" + (requests.length ?
+                    '<span class="month-event-list">' + requests.length + (requests.length === 1 ? " delivery" : " deliveries") + "</span>" : "") +
+                "</button></td>";
+        }
+        h += "</tr>";
+    }
+    $("#deliveryCalendar").innerHTML = h + "</tbody>";
+    var selectedRequests = outstandingRequests().filter(function (request) { return request.expectedDate === selectedDeliveryDate; });
+    $("#selectedDeliveryHeading").textContent = new Date(selectedDeliveryDate + "T00:00").toLocaleDateString("en-US", {
+        weekday: "long", month: "long", day: "numeric", year: "numeric"
+    });
+    $("#selectedDeliveryDetails").innerHTML = selectedRequests.length ? selectedRequests.map(function (request) {
+        return '<button type="button" class="logistics-link" data-supply-view="' + esc(request.id) + '">' +
+            "<strong>" + esc(request.supplier) + " · " + esc(request.status) + "</strong><span>" +
+            requestItemsLabel(request) + "</span></button>";
+    }).join("") : '<p class="logistics-empty">No scheduled deliveries on this date.</p>';
+}
+function setSupplyStatusReceived(id) {
+    if (!canManageLogistics()) return;
+    var request = supplyRequests.filter(function (candidate) { return candidate.id === id; })[0];
+    if (!request || !validStatusTransition(request.status, "Received")) return;
+    var previous = captureLocalState();
+    var error = receiveRequestStock(request);
+    if (error) {
+        notice(error);
+        return;
+    }
+    if (!saveData()) {
+        restoreLocalState(previous);
+        notice(saveFailureMessage());
+        return;
+    }
+    renderLogistics();
+    notice("Delivery received and inventory stock updated.");
+}
+on("#addSupplyRequest", function () { openSupplyRequestForm(); });
 on("#supplyTable", function (event) {
-    var editButton = event.target.closest("[data-supply-edit]");
-    if (!editButton || !hasPermission("logistics.manage")) return;
-    openSupplyForm(Number(editButton.dataset.supplyEdit));
+    var button = event.target.closest("[data-supply-action]");
+    if (!button) return;
+    var id = button.dataset.supplyId;
+    if (button.dataset.supplyAction === "view") openSupplyDetails(id);
+    else if (!hasPermission("logistics.manage")) notice("You do not have permission to manage supply requests.");
+    else if (button.dataset.supplyAction === "edit") openSupplyRequestForm(id);
+    else if (button.dataset.supplyAction === "delete") deleteSupplyRequest(id);
+    else if (button.dataset.supplyAction === "receive") setSupplyStatusReceived(id);
+});
+on("#overviewUpcoming", function (event) {
+    var button = event.target.closest("[data-supply-view]");
+    if (button) openSupplyDetails(button.dataset.supplyView);
+});
+on("#supplyUpcoming", function (event) {
+    var button = event.target.closest("[data-supply-view]");
+    if (button) openSupplyDetails(button.dataset.supplyView);
+});
+on("#selectedDeliveryDetails", function (event) {
+    var button = event.target.closest("[data-supply-view]");
+    if (button) openSupplyDetails(button.dataset.supplyView);
+});
+on("#deliveryCalendar", function (event) {
+    var button = event.target.closest("[data-delivery-date]");
+    if (!button) return;
+    selectedDeliveryDate = button.dataset.deliveryDate;
+    renderDeliveryCalendar();
+});
+on("#deliveryPrev", function () {
+    deliveryMonth = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() - 1, 1);
+    renderDeliveryCalendar();
+});
+on("#deliveryNext", function () {
+    deliveryMonth = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() + 1, 1);
+    renderDeliveryCalendar();
+});
+on("#deliveryToday", function () {
+    deliveryMonth = new Date();
+    selectedDeliveryDate = ymd(new Date());
+    renderDeliveryCalendar();
+});
+$("#dlgBody").addEventListener("click", function (event) {
+    if (event.target.id === "addSupplyLine") {
+        event.preventDefault();
+        $("#supplyRequestLines").insertAdjacentHTML("beforeend", supplyLineMarkup(null));
+    } else if (event.target.matches("[data-supply-remove]")) {
+        event.preventDefault();
+        var lines = $("#supplyRequestLines").querySelectorAll(".supply-request-line");
+        if (lines.length > 1) event.target.closest(".supply-request-line").remove();
+    }
 });
 on("#addUser", function () {
     modal("Add user", [
@@ -1053,6 +1777,14 @@ function validateBackup(payload) {
     var state = payload.state;
     if (!Array.isArray(state.patients) || !Array.isArray(state.users) || !Array.isArray(state.accounts) ||
         !Array.isArray(state.bookings) || !Array.isArray(state.supplies)) return "The backup is missing required records.";
+    if ((state.inventory !== undefined && !Array.isArray(state.inventory)) ||
+        (state.supplyRequests !== undefined && !Array.isArray(state.supplyRequests)) ||
+        (state.inventoryTransactions !== undefined && !Array.isArray(state.inventoryTransactions))) {
+        return "The backup contains invalid logistics records.";
+    }
+    if (Array.isArray(state.inventory)) state.inventory = normalizeInventory(state.inventory);
+    if (Array.isArray(state.supplyRequests)) state.supplyRequests = normalizeSupplyRequests(state.supplyRequests);
+    if (Array.isArray(state.inventoryTransactions)) state.inventoryTransactions = normalizeInventoryTransactions(state.inventoryTransactions);
     state.patients.forEach(function (patient) {
         if (!patient || typeof patient.id !== "string" || typeof patient.name !== "string") throw new Error("A patient record is invalid.");
         if (patient.birth && (patient.birth > ymd(new Date()) || isNaN(new Date(patient.birth + "T00:00")))) throw new Error("A patient has an invalid birthdate.");
@@ -1313,7 +2045,13 @@ document.addEventListener("click", function (e) {
     }
 });
 
-document.querySelectorAll(".data").forEach(function (t) { var w = document.createElement("div"); w.className = "table-scroll"; t.parentNode.insertBefore(w, t); w.appendChild(t); });
+document.querySelectorAll(".data").forEach(function (t) {
+    if (t.parentNode.classList.contains("table-scroll")) return;
+    var w = document.createElement("div");
+    w.className = "table-scroll";
+    t.parentNode.insertBefore(w, t);
+    w.appendChild(t);
+});
 $("#signinBtn").disabled = true;
 initializeLocalAccounts().then(function () {
     $("#signinBtn").disabled = false;

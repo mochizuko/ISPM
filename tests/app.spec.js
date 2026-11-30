@@ -260,39 +260,155 @@ test("assistant restrictions remain in force outside logistics and scheduling", 
   await expect(page.locator("#balanceTable")).toBeEmpty();
 });
 
-test("owner can view logistics but cannot add or edit supplies", async ({ page }) => {
+test("owner can view all logistics sections without mutation controls", async ({ page }) => {
   await openApp(page, "owner");
   await expect(page.locator('.nav a[data-page="logistics"]')).toBeVisible();
   await page.locator('.nav a[data-page="logistics"]').click();
-  await expect(page.locator("#supplyTable")).toContainText("Gloves");
-  await expect(page.locator("#addSupply")).toBeHidden();
-  await expect(page.locator("#supplyTable [data-supply-edit]")).toHaveCount(0);
-
-  await page.locator("#addSupply").evaluate((button) => button.click());
+  await expect(page.locator("#statTotalItems")).toHaveText("1");
+  await expect(page.locator("#statAvailableStocks")).toHaveText("12");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const statColumns = await page.locator(".logistics-stats").evaluate((element) =>
+    getComputedStyle(element).gridTemplateColumns.split(" ").length
+  );
+  expect(statColumns).toBe(2);
+  await page.locator('[data-logistics-tab="inventory"]').click();
+  await expect(page.locator("#inventoryTable")).toContainText("Gloves");
+  await expect(page.locator("#addInventoryItem")).toBeHidden();
+  await expect(page.locator('#inventoryTable [data-inventory-action="edit"]')).toHaveCount(0);
+  await expect(page.locator('#inventoryTable [data-inventory-action="delete"]')).toHaveCount(0);
+  await expect(page.locator('#inventoryTable [data-inventory-action="in"]')).toHaveCount(0);
+  await page.locator('#inventoryTable [data-inventory-action="view"]').click();
+  await expect(page.locator("#dlgTitle")).toHaveText("Inventory item details");
+  await expect(page.locator("#dlgBody")).toContainText("Gloves");
+  await page.locator("#dlgCancel").click();
+  await page.evaluate(() => window.openInventoryForm());
   await expect(page.locator("#dlg")).not.toBeVisible();
-  const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
-  expect(stored.supplies).toEqual([["Gloves", "12", "In stock"]]);
+  await page.locator('[data-logistics-tab="supply"]').click();
+  await expect(page.locator("#supplyTable")).toContainText("No supply requests");
+  await expect(page.locator("#addSupplyRequest")).toBeHidden();
+  await expect(page.locator('#supplyTable [data-supply-action="edit"]')).toHaveCount(0);
 });
 
-test("assistant can create and edit supplies and manage appointment operations", async ({ page }) => {
+test("assistant manages inventory and receives a supply into stock exactly once", async ({ page }) => {
   await openApp(page, "assistant");
   await page.locator('.nav a[data-page="logistics"]').click();
-  await page.locator("#addSupply").click();
-  await page.locator("#f0").fill("Masks");
-  await page.locator("#f1").fill("8");
-  await page.locator("#f2").selectOption("Reorder soon");
+  await expect(page.locator("#statAvailableStocks")).toHaveText("12");
+  await page.locator('[data-logistics-tab="inventory"]').click();
+  await page.locator("#addInventoryItem").click();
+  await page.locator("#f0").fill("Composite resin");
+  await page.locator("#f1").fill("Dental materials");
+  await page.locator("#f2").fill("RES-001");
+  await page.locator("#f3").fill("2");
+  await page.locator("#f4").fill("syringe");
+  await page.locator("#f5").fill("2");
+  await page.locator("#f6").fill("Cabinet A");
   await page.locator("#dlgOk").click();
-  await expect(page.locator("#supplyTable")).toContainText("Masks");
-  await expect(page.locator("#supplyTable [data-supply-edit]")).toHaveCount(2);
-  await expect(page.locator("#supplyTable [data-supply-delete]")).toHaveCount(0);
+  const resinRow = page.locator("#inventoryTable tbody tr").filter({ hasText: "Composite resin" });
+  await expect(resinRow).toContainText("Low Stock");
+  await expect(page.locator("#inventoryTable [data-inventory-action='edit']")).toHaveCount(2);
+  const actionLayout = await resinRow.locator(".logistics-actions").evaluate((cell) => {
+    const buttons = Array.from(cell.querySelectorAll("button")).map((button) => button.getBoundingClientRect());
+    return {
+      display: getComputedStyle(cell).display,
+      overlaps: buttons.some((button, index) => buttons.slice(index + 1).some((other) =>
+        button.left < other.right && button.right > other.left &&
+        button.top < other.bottom && button.bottom > other.top
+      ))
+    };
+  });
+  expect(actionLayout.display).toBe("table-cell");
+  expect(actionLayout.overlaps).toBe(false);
+  await expect(page.locator("#statLowStock")).toHaveText("1");
+  await expect(page.locator("#statAvailableStocks")).toHaveText("14");
+  await page.locator("#inventorySearch").fill("RES-001");
+  await expect(page.locator("#inventoryTable tbody tr")).toHaveCount(1);
+  await page.locator("#inventorySearch").fill("");
+  await page.locator("#inventoryStatus").selectOption("Low Stock");
+  await expect(page.locator("#inventoryTable tbody tr")).toHaveCount(1);
+  await page.locator("#inventoryStatus").selectOption("");
 
-  await page.locator('#supplyTable [data-supply-edit="1"]').click();
-  await page.locator("#f1").fill("10");
-  await page.locator("#f2").selectOption("In stock");
+  await resinRow.locator('[data-inventory-action="edit"]').click();
+  await page.locator("#f5").fill("Cabinet B");
   await page.locator("#dlgOk").click();
-  await expect(page.locator("#supplyTable")).toContainText("10");
-  const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
-  expect(stored.supplies[1]).toEqual(["Masks", "10", "In stock"]);
+  await expect(page.locator("#inventoryTable")).toContainText("Cabinet B");
+
+  const glovesRow = page.locator("#inventoryTable tbody tr").filter({ hasText: "Gloves" });
+  await glovesRow.locator('[data-inventory-action="out"]').click();
+  await page.locator("#f0").fill("2");
+  await page.locator("#dlgOk").click();
+  await expect(glovesRow).toContainText("10");
+  await glovesRow.locator('[data-inventory-action="out"]').click();
+  await page.locator("#f0").fill("11");
+  await page.locator("#dlgOk").click();
+  await expect(page.locator("#dlgErr")).toContainText("below zero");
+  await page.locator("#dlgCancel").click();
+  await expect(glovesRow).toContainText("10");
+  await resinRow.locator('[data-inventory-action="adjust"]').click();
+  await page.locator("#f0").fill("3");
+  await page.locator("#f1").fill("Count adjustment");
+  await page.locator("#dlgOk").click();
+  await expect(resinRow).toContainText("In Stock");
+
+  await page.locator('[data-logistics-tab="supply"]').click();
+  await page.locator("#addSupplyRequest").click();
+  await page.locator("#f0").fill("Smile Supplies");
+  await page.locator("#f1").fill(nextTuesday());
+  await page.locator("#f2").fill("Deliver to front desk");
+  await page.locator("#supplyRequestLines [data-supply-item]").first().selectOption({ label: "Composite resin (RES-001)" });
+  await page.locator("#supplyRequestLines [data-supply-quantity]").first().fill("4");
+  await page.locator("#addSupplyLine").click();
+  await page.locator("#supplyRequestLines [data-supply-item]").nth(1).selectOption({ label: "Gloves (LEG-001)" });
+  await page.locator("#supplyRequestLines [data-supply-quantity]").nth(1).fill("3");
+  await page.locator("#dlgOk").click();
+  await expect(page.locator("#supplyTable")).toContainText("Smile Supplies");
+  const requestId = await page.locator("#supplyTable tbody tr").first().locator("td").first().textContent();
+  let stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.inventory.find((item) => item.sku === "RES-001").quantity).toBe(3);
+  expect(stored.inventory.find((item) => item.sku === "LEG-001").quantity).toBe(10);
+  expect(stored.supplyRequests[0].status).toBe("Pending");
+
+  const requestRow = page.locator("#supplyTable tbody tr").filter({ hasText: "Smile Supplies" });
+  await requestRow.locator('[data-supply-action="edit"]').click();
+  await page.locator("#f3").selectOption("Scheduled");
+  await page.locator("#dlgOk").click();
+  await expect(requestRow).toContainText("Scheduled");
+  await requestRow.locator('[data-supply-action="edit"]').click();
+  await page.locator("#f3").selectOption("In Transit");
+  await page.locator("#dlgOk").click();
+  await expect(requestRow).toContainText("In Transit");
+  await page.locator(`[data-delivery-date="${nextTuesday()}"]`).click();
+  await expect(page.locator("#selectedDeliveryDetails")).toContainText("Smile Supplies");
+
+  await page.locator("#supplyTable tbody tr").filter({ hasText: "Smile Supplies" })
+    .locator('[data-supply-action="receive"]').click();
+  await expect(page.locator("#supplyTable")).toContainText("Received");
+  const receivedRow = page.locator("#supplyTable tbody tr").filter({ hasText: "Smile Supplies" });
+  await expect(receivedRow.locator("button", { hasText: "Edit" })).toBeDisabled();
+  await expect(receivedRow.locator("button", { hasText: "Delete" })).toBeDisabled();
+  stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.inventory.find((item) => item.sku === "RES-001").quantity).toBe(7);
+  expect(stored.inventory.find((item) => item.sku === "LEG-001").quantity).toBe(13);
+  expect(stored.inventoryTransactions.filter((tx) => tx.supplyRequestId === requestId)).toHaveLength(2);
+  expect(stored.inventoryTransactions.filter((tx) => tx.supplyRequestId === requestId).every((tx) => tx.type === "Stock In")).toBe(true);
+  await page.locator('[data-logistics-tab="overview"]').click();
+  await expect(page.locator("#statAvailableStocks")).toHaveText("20");
+  await expect(page.locator("#statPendingDeliveries")).toHaveText("0");
+
+  await page.reload();
+  await expect(page.locator("#statAvailableStocks")).toHaveText("20");
+  await page.evaluate((id) => window.setSupplyStatusReceived(id), requestId);
+  stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.inventory.find((item) => item.sku === "RES-001").quantity).toBe(7);
+  expect(stored.inventoryTransactions.filter((tx) => tx.supplyRequestId === requestId)).toHaveLength(2);
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator('[data-logistics-tab="inventory"]').click();
+  await page.locator("#inventoryTable tbody tr").filter({ hasText: "Composite resin" })
+    .locator('[data-inventory-action="delete"]').click();
+  await expect(page.locator("#inventoryTable")).not.toContainText("Composite resin");
+  stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.inventory.some((item) => item.sku === "RES-001")).toBe(false);
+  expect(stored.inventoryTransactions.some((tx) => tx.itemName === "Composite resin")).toBe(true);
 
   await page.locator('.nav a[data-page="calendar"]').click();
   await page.locator("#newBooking").click();
@@ -306,6 +422,34 @@ test("assistant can create and edit supplies and manage appointment operations",
   await page.locator("#calGrid .event-actions button", { hasText: "Complete" }).last().click();
   const updatedBookings = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).bookings, storageKey);
   expect(updatedBookings[updatedBookings.length - 1].status).toBe("completed");
+});
+
+test("assistant can cancel and delete a pending supply request without changing stock", async ({ page }) => {
+  await openApp(page, "assistant");
+  await page.locator('.nav a[data-page="logistics"]').click();
+  await page.locator('[data-logistics-tab="supply"]').click();
+  await page.locator("#addSupplyRequest").click();
+  await page.locator("#f0").fill("Dental Depot");
+  await page.locator("#f1").fill(nextTuesday());
+  await page.locator("#supplyRequestLines [data-supply-item]").selectOption({ label: "Gloves (LEG-001)" });
+  await page.locator("#supplyRequestLines [data-supply-quantity]").fill("5");
+  await page.locator("#dlgOk").click();
+  let stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.inventory[0].quantity).toBe(12);
+
+  const request = page.locator("#supplyTable tbody tr").filter({ hasText: "Dental Depot" });
+  await request.locator('[data-supply-action="edit"]').click();
+  await page.locator("#f3").selectOption("Cancelled");
+  await page.locator("#dlgOk").click();
+  await expect(request).toContainText("Cancelled");
+  stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.inventory[0].quantity).toBe(12);
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await request.locator('[data-supply-action="delete"]').click();
+  await expect(page.locator("#supplyTable")).not.toContainText("Dental Depot");
+  stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.supplyRequests).toHaveLength(0);
 });
 
 test("backup import validates records, preserves a recovery snapshot, and persists", async ({ page }) => {
