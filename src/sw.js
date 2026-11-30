@@ -1,4 +1,4 @@
-var CACHE_NAME = "dentsync-local-v2";
+var CACHE_NAME = "dentsync-local-v3";
 var APP_FILES = [
     "index.html",
     "style.css",

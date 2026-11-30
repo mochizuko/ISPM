@@ -139,6 +139,7 @@ test("owner can create and reset an account, then the new password signs in", as
   await page.locator("#f0").fill("ChangedPass!2026");
   await page.locator("#dlgOk").click();
   await page.locator("#profileBtn").click();
+  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#logoutBtn").click();
   await signIn(page, "new.secretary@example.test", "secretary", "ChangedPass!2026");
   await expect(page.locator("#app")).toBeVisible();
@@ -187,7 +188,7 @@ test("discounts and payments allocate oldest outstanding balances first", async 
   await page.locator('.nav a[data-page="billing"]').click();
   await page.locator("#addTx").click();
   await page.locator("#f0").fill("2025-02-01");
-  await page.locator("#f1").fill("#5");
+  await page.locator("#f1").selectOption("#5");
   await page.locator("#f2").fill("Crown");
   await page.locator("#f4").fill("1000");
   await page.locator("#f5").fill("100");
