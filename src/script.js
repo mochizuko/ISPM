@@ -326,7 +326,7 @@ function modal(title, fields, cta, ok, readOnly) {
     $("#dlgTitle").textContent = title; $("#dlgErr").textContent = ""; $("#dlgOk").textContent = cta;
     $("#dlgBody").innerHTML = fields.map(function (f, i) {
         var required = f.required ? " required" : "";
-        var c = f.opts ? "<select id='f" + i + "'>" + f.opts.map(function (o) {
+        var c = f.opts ? "<select id='f" + i + "'" + required + ">" + f.opts.map(function (o) {
             var value = typeof o === "string" ? o : o.value;
             var label = typeof o === "string" ? o : o.label;
             return "<option value='" + esc(value) + "'>" + esc(label) + "</option>";
@@ -415,6 +415,7 @@ on("#reloadBtn", function () {
 
 on("#logoutBtn", function () {
     closeProfileDropdown();
+    if (!confirm("Are you sure you want to log out?")) return;
     if (dlg.open) dlg.close();
     currentRole = null;
     sessionStorage.removeItem("dentsyncRole");
@@ -829,9 +830,14 @@ on("#editPatientBtn", function () {
         refreshAll(); renderCal();
     });
 });
+function toothOptions() {
+    var opts = [{ value: "", label: "Select tooth number" }];
+    for (var n = 1; n <= 32; n++) opts.push({ value: "#" + n, label: "#" + n });
+    return opts;
+}
 on("#addTx", function () {
     if (!cur) { notice("Select or add a patient before adding a treatment."); return; }
-    modal("Add treatment", [{ l: "Date", t: "date", v: ymd(new Date()) }, { l: "Tooth", ph: "e.g. #14" }, { l: "Procedure", ph: "e.g. Filling" }, { l: "Dentist", v: "Dr. [Name]" }, { l: "Cost (₱)", t: "number" }, { l: "Discount (₱)", t: "number", v: "0" }, { l: "Paid now (₱)", t: "number", v: "0" }, { l: "Post-op note", ph: "Optional note for this visit" }], "Add Treatment", function (v) {
+    modal("Add treatment", [{ l: "Date", t: "date", v: ymd(new Date()) }, { l: "Tooth Number", opts: toothOptions(), required: true }, { l: "Procedure", ph: "e.g. Filling" }, { l: "Dentist", ph: "e.g. Dr. [Name]" }, { l: "Cost (₱)", t: "number" }, { l: "Discount (₱)", t: "number", v: "0" }, { l: "Paid now (₱)", t: "number", v: "0" }, { l: "Post-op note", ph: "Optional note for this visit" }], "Add Treatment", function (v) {
         var c = parseFloat(v[4]), discount = parseFloat(v[5] || 0), pd = parseFloat(v[6] || 0);
         if (!v[0] || !v[1] || !v[2]) return "Fill in the date, tooth, and procedure.";
         if (!Number.isFinite(c) || !(c > 0)) return "Enter a cost greater than zero.";

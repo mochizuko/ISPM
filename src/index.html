@@ -21,15 +21,15 @@
             <h1 id="loginTitle">Login</h1>
             <p class="system-notice" id="authHelp" role="status">Choose the role for this sign-in, then enter that account's email and password.</p>
             <hr>
-            <label for="email">Email</label>
-            <input class="login-field" id="email" type="email" placeholder="name@clinic.com" autocomplete="email" required>
-            <label for="role">Sign in as</label>
+            <label for="role">Select a Role</label>
             <select class="login-field role-select" id="role" required>
-                <option value="">Select a role</option>
+                <option value="" selected disabled hidden></option>
                 <option value="owner">Dentist / Owner</option>
                 <option value="secretary">Business Partner / Secretary</option>
                 <option value="assistant">Dental Assistant</option>
             </select>
+            <label for="email">Email</label>
+            <input class="login-field" id="email" type="email" placeholder="name@clinic.com" autocomplete="email" required>
             <label for="password">Password</label>
             <input class="login-field" id="password" type="password" placeholder="At least 10 characters" autocomplete="current-password" minlength="10" required>
             <button type="submit" class="signin-btn" id="signinBtn">Sign In</button>
@@ -291,4 +291,3 @@
     <script src="script.js"></script>
 </body>
 </html>
-
