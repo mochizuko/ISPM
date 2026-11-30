@@ -244,10 +244,11 @@ test("appointment buffer prevents conflicts and accepts a booking when disabled"
   expect(stored.bufferMinutes).toBe(0);
 });
 
-test("assistant restrictions remain in force on direct navigation and reload", async ({ page }) => {
+test("assistant restrictions remain in force outside logistics and scheduling", async ({ page }) => {
   await openApp(page, "assistant");
   await expect(page.locator('.nav a[data-page="patients"]')).toBeHidden();
-  await expect(page.locator("#newBooking")).toBeHidden();
+  await expect(page.locator("#newBooking")).toBeVisible();
+  await expect(page.locator('.nav a[data-page="logistics"]')).toBeVisible();
 
   await page.goto("/#patients");
   await expect(page.locator("#calendar")).toHaveClass(/active/);
@@ -257,6 +258,54 @@ test("assistant restrictions remain in force on direct navigation and reload", a
   await expect(page.locator("#calendar")).toHaveClass(/active/);
   await expect(page.locator("#addUser")).not.toBeVisible();
   await expect(page.locator("#balanceTable")).toBeEmpty();
+});
+
+test("owner can view logistics but cannot add or edit supplies", async ({ page }) => {
+  await openApp(page, "owner");
+  await expect(page.locator('.nav a[data-page="logistics"]')).toBeVisible();
+  await page.locator('.nav a[data-page="logistics"]').click();
+  await expect(page.locator("#supplyTable")).toContainText("Gloves");
+  await expect(page.locator("#addSupply")).toBeHidden();
+  await expect(page.locator("#supplyTable [data-supply-edit]")).toHaveCount(0);
+
+  await page.locator("#addSupply").evaluate((button) => button.click());
+  await expect(page.locator("#dlg")).not.toBeVisible();
+  const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.supplies).toEqual([["Gloves", "12", "In stock"]]);
+});
+
+test("assistant can create and edit supplies and manage appointment operations", async ({ page }) => {
+  await openApp(page, "assistant");
+  await page.locator('.nav a[data-page="logistics"]').click();
+  await page.locator("#addSupply").click();
+  await page.locator("#f0").fill("Masks");
+  await page.locator("#f1").fill("8");
+  await page.locator("#f2").selectOption("Reorder soon");
+  await page.locator("#dlgOk").click();
+  await expect(page.locator("#supplyTable")).toContainText("Masks");
+  await expect(page.locator("#supplyTable [data-supply-edit]")).toHaveCount(2);
+  await expect(page.locator("#supplyTable [data-supply-delete]")).toHaveCount(0);
+
+  await page.locator('#supplyTable [data-supply-edit="1"]').click();
+  await page.locator("#f1").fill("10");
+  await page.locator("#f2").selectOption("In stock");
+  await page.locator("#dlgOk").click();
+  await expect(page.locator("#supplyTable")).toContainText("10");
+  const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+  expect(stored.supplies[1]).toEqual(["Masks", "10", "In stock"]);
+
+  await page.locator('.nav a[data-page="calendar"]').click();
+  await page.locator("#newBooking").click();
+  await page.locator("#f0").selectOption("P-001");
+  await page.locator("#f1").fill("Assistant scheduled visit");
+  await page.locator("#f2").fill(nextTuesday());
+  await page.locator("#f3").selectOption("12:00");
+  await page.locator("#dlgOk").click();
+  await expect(page.locator("#dlg")).not.toBeVisible();
+  await expect(page.locator("#calGrid .event-actions button", { hasText: "Complete" })).toHaveCount(2);
+  await page.locator("#calGrid .event-actions button", { hasText: "Complete" }).last().click();
+  const updatedBookings = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).bookings, storageKey);
+  expect(updatedBookings[updatedBookings.length - 1].status).toBe("completed");
 });
 
 test("backup import validates records, preserves a recovery snapshot, and persists", async ({ page }) => {

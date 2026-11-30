@@ -12,9 +12,18 @@ var roleLabels = {
     assistant: "Dental Assistant"
 };
 var rolePermissions = {
-    owner: ["calendar", "patients", "patient", "billing", "settings"],
-    secretary: ["calendar", "patients", "patient", "billing"],
-    assistant: ["calendar", "logistics"]
+    owner: {
+        pages: ["calendar", "patients", "patient", "billing", "settings", "logistics"],
+        capabilities: ["appointments.manage", "logistics.view"]
+    },
+    secretary: {
+        pages: ["calendar", "patients", "patient", "billing"],
+        capabilities: ["appointments.manage"]
+    },
+    assistant: {
+        pages: ["calendar", "logistics"],
+        capabilities: ["appointments.manage", "logistics.manage"]
+    }
 };
 var readyAccounts = [
     { email: "owner@dentsync.local", password: "DentSyncOwner!2026", name: "Clinic Owner", role: "owner" },
@@ -22,24 +31,30 @@ var readyAccounts = [
     { email: "assistant@dentsync.local", password: "DentSyncAssistant!2026", name: "Dental Assistant", role: "assistant" }
 ];
 function applyRolePermissions() {
-    var allowed = currentRole ? rolePermissions[currentRole] : [];
+    var permissions = currentRole ? rolePermissions[currentRole] : null;
+    var allowed = permissions ? permissions.pages : [];
     navLinks.forEach(function (link) {
         link.hidden = allowed.indexOf(link.dataset.page) === -1;
     });
     $("#newBooking").hidden = !canManageAppointments();
     $("#bookBtn").hidden = !canManageAppointments();
+    $("#addSupply").hidden = !hasPermission("logistics.manage");
     if (currentRole) {
         $(".user-name").textContent = currentUserName + " (" + roleLabels[currentRole] + ")";
         $(".avatar").textContent = currentRole === "owner" ? "DR" : currentRole === "secretary" ? "BP" : "DA";
     }
 }
+function hasPermission(capability) {
+    var permissions = currentRole && rolePermissions[currentRole];
+    return !!(permissions && permissions.capabilities.indexOf(capability) !== -1);
+}
 function canManageAppointments() {
-    return currentRole === "owner" || currentRole === "secretary";
+    return hasPermission("appointments.manage");
 }
 
 function showPage(name) {
     if (!currentRole) return;
-    if (rolePermissions[currentRole].indexOf(name) === -1) {
+    if (rolePermissions[currentRole].pages.indexOf(name) === -1) {
         name = "calendar";
     }
     history.replaceState(null, "", location.pathname + location.search + "#" + name);
@@ -98,7 +113,8 @@ document.getElementById("loginForm").addEventListener("submit", async function (
         renderBilling();
         renderTab();
         renderUsers();
-        var allowed = rolePermissions[currentRole];
+        renderSupplies();
+        var allowed = rolePermissions[currentRole].pages;
         var hashName = location.hash ? location.hash.slice(1) : "";
         showPage(allowed.indexOf(hashName) !== -1 ? hashName : "calendar");
     } catch (error) {
@@ -283,9 +299,9 @@ async function initializeLocalAccounts() {
     updateAuthSetup();
     restoreSession();
     renderUsers();
+    renderSupplies();
     renderCal();
     renderPatients($("#search").value);
-    renderSupplies();
     renderBilling();
     renderTab();
 }
@@ -305,7 +321,7 @@ function restoreSession() {
     currentUserName = account.name;
     applyRolePermissions();
     var pageName = location.hash ? location.hash.slice(1) : "calendar";
-    showPage(rolePermissions[currentRole].indexOf(pageName) !== -1 ? pageName : "calendar");
+    showPage(rolePermissions[currentRole].pages.indexOf(pageName) !== -1 ? pageName : "calendar");
 }
 window.addEventListener("online", updateNetworkState);
 window.addEventListener("offline", updateNetworkState);
@@ -500,7 +516,7 @@ function renderCal() {
                     var statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
                     var statusClass = status === "pending" ? "status-pending" : status === "confirmed" ? "status-confirmed" : status === "completed" ? "status-completed" : "status-other";
                     ev += '<div class="event" tabindex="0" aria-label="' + esc(name + ", " + t + ", " + statusLabel) + '"><b>' + esc(name) + "</b>" + proc + '<span class="badge ' + statusClass + '">' + esc(statusLabel) + "</span>";
-                    if (currentRole !== "assistant") {
+                    if (canManageAppointments()) {
                         ev += '<div class="event-actions">';
                         if (status === "pending") ev += '<button type="button" data-book-action="confirm" data-book-index="' + i + '">Confirm</button>';
                         if (status !== "completed") ev += '<button type="button" data-book-action="reschedule" data-book-index="' + i + '">Reschedule</button><button type="button" data-book-action="complete" data-book-index="' + i + '">Complete</button>';
@@ -903,10 +919,47 @@ function renderUsers() {
     $("#usersTable").innerHTML = h + "</tbody>";
 }
 function renderSupplies() {
-    var h = "<caption class=sr-only>Clinic supply status</caption><thead><tr><th scope=col>Item</th><th scope=col>Quantity</th><th scope=col>Status</th></tr></thead><tbody>";
-    supplies.forEach(function (item) { h += "<tr><td>" + esc(item[0]) + "</td><td>" + esc(item[1]) + "</td><td>" + esc(item[2]) + "</td></tr>"; });
+    var canManageSupplies = hasPermission("logistics.manage");
+    var h = "<caption class=sr-only>Clinic supply status</caption><thead><tr><th scope=col>Item</th><th scope=col>Quantity</th><th scope=col>Status</th>" + (canManageSupplies ? "<th scope=col>Actions</th>" : "") + "</tr></thead><tbody>";
+    supplies.forEach(function (item, index) {
+        h += "<tr><td>" + esc(item[0]) + "</td><td>" + esc(item[1]) + "</td><td>" + esc(item[2]) + "</td>";
+        if (canManageSupplies) h += '<td><button type="button" class="action-btn" data-supply-edit="' + index + '">Edit</button></td>';
+        h += "</tr>";
+    });
     $("#supplyTable").innerHTML = h + "</tbody>";
 }
+function openSupplyForm(index) {
+    if (!hasPermission("logistics.manage")) return;
+    var editing = Number.isInteger(index);
+    var item = editing ? supplies[index] : null;
+    if (editing && !item) return;
+    modal(editing ? "Edit supply" : "Add supply", [
+        { l: "Item", v: item ? item[0] : "", required: true },
+        { l: "Quantity", t: "number", v: item ? item[1] : "0", required: true },
+        { l: "Status", opts: ["In stock", "Reorder soon", "Out of stock"], v: item ? item[2] : "In stock" }
+    ], editing ? "Save Changes" : "Add Supply", function (values) {
+        if (!hasPermission("logistics.manage")) return "You do not have permission to manage supplies.";
+        var name = values[0].trim();
+        var quantity = Number(values[1]);
+        if (!name) return "Enter a supply item name.";
+        if (!Number.isFinite(quantity) || quantity < 0) return "Enter a quantity of zero or more.";
+        if (supplies.some(function (supply, i) {
+            return i !== index && supply[0].trim().toLowerCase() === name.toLowerCase();
+        })) return "A supply item with that name already exists.";
+        var updated = [name, String(quantity), values[2]];
+        if (editing) supplies[index] = updated;
+        else supplies.push(updated);
+        if (!saveData()) return saveFailureMessage();
+        renderSupplies();
+        notice(editing ? "Supply updated." : "Supply added.");
+    });
+}
+on("#addSupply", function () { openSupplyForm(); });
+on("#supplyTable", function (event) {
+    var editButton = event.target.closest("[data-supply-edit]");
+    if (!editButton || !hasPermission("logistics.manage")) return;
+    openSupplyForm(Number(editButton.dataset.supplyEdit));
+});
 on("#addUser", function () {
     modal("Add user", [
         { l: "Full name", ph: "e.g. Ana Reyes", required: true },
